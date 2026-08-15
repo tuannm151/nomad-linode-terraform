@@ -244,83 +244,50 @@ class TopologyContractTest(unittest.TestCase):
 
     def test_topology_is_subnet_relative_and_range_guarded(self):
         tokens = self.tokens("infrastructure/locals.tf")
-        self.assertEqual(len(blocks(tokens, "locals")), 1)
+        local_values = self.single_block(tokens, "locals")
 
-        expected_sequences = (
-            (
-                "try",
-                "(",
-                "range",
-                "(",
-                "var",
-                ".",
-                "server_pool",
-                ".",
-                "count",
-                ")",
-                ",",
-                "[",
-                "]",
-                ")",
+        expected_node_expressions = {
+            "server_nodes": active_hcl_tokens(
+                '''
+{
+  for index in try(range(var.server_pool.count), []) :
+  "server-${index + 1}" => merge(var.server_pool, {
+    label         = "${var.deployment_name}-server-${index + 1}"
+    role          = "server"
+    pool          = "server"
+    instance_key  = "server-${index + 1}"
+    subnet_id     = module.fabric.subnets.server.id
+    vpc_ipv4      = try(cidrhost(var.server_subnet_cidr, var.server_pool.host_offset + index), null)
+    vpc_ipv4_cidr = try("${cidrhost(var.server_subnet_cidr, var.server_pool.host_offset + index)}/32", null)
+  })
+}
+'''
             ),
-            (
-                "try",
-                "(",
-                "range",
-                "(",
-                "var",
-                ".",
-                "client_pools",
-                "[",
-                "pool_name",
-                "]",
-                ".",
-                "count",
-                ")",
-                ",",
-                "[",
-                "]",
-                ")",
+            "client_nodes": active_hcl_tokens(
+                '''
+merge([
+  for pool_name in sort(keys(var.client_pools)) : {
+    for index in try(range(var.client_pools[pool_name].count), []) :
+    "${pool_name}-${index + 1}" => merge(var.client_pools[pool_name], {
+      label         = "${var.deployment_name}-${pool_name}-${index + 1}"
+      role          = "client"
+      pool          = pool_name
+      instance_key  = "${pool_name}-${index + 1}"
+      subnet_id     = module.fabric.subnets.client.id
+      vpc_ipv4      = try(cidrhost(var.client_subnet_cidr, var.client_pools[pool_name].host_offset + index), null)
+      vpc_ipv4_cidr = try("${cidrhost(var.client_subnet_cidr, var.client_pools[pool_name].host_offset + index)}/32", null)
+    })
+  }
+]...)
+'''
             ),
-            (
-                "cidrhost",
-                "(",
-                "var",
-                ".",
-                "server_subnet_cidr",
-                ",",
-                "var",
-                ".",
-                "server_pool",
-                ".",
-                "host_offset",
-                "+",
-                "index",
-                ")",
-            ),
-            (
-                "cidrhost",
-                "(",
-                "var",
-                ".",
-                "client_subnet_cidr",
-                ",",
-                "var",
-                ".",
-                "client_pools",
-                "[",
-                "pool_name",
-                "]",
-                ".",
-                "host_offset",
-                "+",
-                "index",
-                ")",
-            ),
-        )
-        for sequence in expected_sequences:
-            with self.subTest(sequence=sequence):
-                self.assertTrue(contains_sequence(tokens, sequence))
+        }
+        for assignment_name, expected_expression in expected_node_expressions.items():
+            self.assertEqual(
+                self.assignment(local_values, assignment_name),
+                expected_expression,
+                f"{assignment_name} must be the exact node-producing comprehension",
+            )
 
         active_ipv4_literals = [
             token for token in tokens if token.startswith('"') and re.search(r"10\.", token)
@@ -354,8 +321,8 @@ class TopologyContractTest(unittest.TestCase):
 
     def test_root_variable_validation_uses_only_safe_active_expressions(self):
         tokens = self.tokens("infrastructure/variables.tf")
-        variable_entries = [entry for entry in _block_entries(tokens) if entry[0] == "variable"]
-        expected_names = {
+        variable_entries = _block_entries(tokens)
+        expected_names = (
             "cluster_name",
             "deployment_name",
             "region",
@@ -372,8 +339,91 @@ class TopologyContractTest(unittest.TestCase):
             "dns_records",
             "recovery_only",
             "linode_api_version",
+        )
+        self.assertCountEqual(
+            [(kind, labels) for kind, labels, _ in variable_entries],
+            [("variable", (name,)) for name in expected_names],
+            "root variable blocks must be unique and exact",
+        )
+        expected_types = {
+            "cluster_name": ["string"],
+            "deployment_name": ["string"],
+            "region": ["string"],
+            "authorized_keys": ["list", "(", "string", ")"],
+            "management_ipv4_cidrs": ["list", "(", "string", ")"],
+            "vault_ipv4_cidrs": ["list", "(", "string", ")"],
+            "vpc_cidr": ["string"],
+            "server_subnet_cidr": ["string"],
+            "client_subnet_cidr": ["string"],
+            "nodebalancer_vpc_ipv4_cidr": ["string"],
+            "server_pool": [
+                "object",
+                "(",
+                "{",
+                "count",
+                "=",
+                "number",
+                "type",
+                "=",
+                "string",
+                "image",
+                "=",
+                "string",
+                "host_offset",
+                "=",
+                "number",
+                "data_volume_gib",
+                "=",
+                "number",
+                "}",
+                ")",
+            ],
+            "client_pools": [
+                "map",
+                "(",
+                "object",
+                "(",
+                "{",
+                "count",
+                "=",
+                "number",
+                "type",
+                "=",
+                "string",
+                "image",
+                "=",
+                "string",
+                "host_offset",
+                "=",
+                "number",
+                "}",
+                ")",
+                ")",
+            ],
+            "nodebalancer_backend_mode": ["string"],
+            "dns_records": [
+                "map",
+                "(",
+                "object",
+                "(",
+                "{",
+                "zone_id",
+                "=",
+                "string",
+                "name",
+                "=",
+                "string",
+                "}",
+                ")",
+                ")",
+            ],
+            "recovery_only": ["bool"],
+            "linode_api_version": ["string"],
         }
-        self.assertEqual({labels[0] for _, labels, _ in variable_entries}, expected_names)
+        expected_defaults = {
+            "dns_records": ["{", "}"],
+            "recovery_only": ["false"],
+        }
         expected_validation_counts = {
             "cluster_name": 1,
             "deployment_name": 2,
@@ -419,18 +469,30 @@ class TopologyContractTest(unittest.TestCase):
 
         for _, labels, body in variable_entries:
             variable_name = labels[0]
-            self.assertEqual(
-                len(blocks(body, "validation")),
-                expected_validation_counts[variable_name],
-                f"wrong validation count for {variable_name}",
+            expected_assignments = [("type", expected_types[variable_name])]
+            if variable_name in expected_defaults:
+                expected_assignments.append(
+                    ("default", expected_defaults[variable_name])
+                )
+            expected_assignments.append(
+                (
+                    "nullable",
+                    [
+                        "true"
+                        if variable_name == "nodebalancer_vpc_ipv4_cidr"
+                        else "false"
+                    ],
+                )
             )
-            expected_nullable = (
-                ["true"] if variable_name == "nodebalancer_vpc_ipv4_cidr" else ["false"]
+            self.assertCountEqual(
+                assignments(body),
+                expected_assignments,
+                f"wrong structural assignments for {variable_name}",
             )
-            self.assertEqual(
-                _assignment_values(body, "nullable"),
-                [expected_nullable],
-                f"wrong nullability for {variable_name}",
+            self.assertCountEqual(
+                [(kind, nested_labels) for kind, nested_labels, _ in _block_entries(body)],
+                [("validation", ())] * expected_validation_counts[variable_name],
+                f"wrong nested blocks for {variable_name}",
             )
 
             for validation in blocks(body, "validation"):
@@ -504,6 +566,118 @@ class TopologyContractTest(unittest.TestCase):
 
 
 class ActiveTokenRegressionTest(unittest.TestCase):
+    def assert_token_contract_rejects(self, method_name, tokens, message):
+        contract = TopologyContractTest(method_name)
+        contract.tokens = lambda _relative_path: tokens
+
+        with self.assertRaisesRegex(AssertionError, message):
+            getattr(contract, method_name)()
+
+    def assert_contract_rejects(self, method_name, source, message):
+        self.assert_token_contract_rejects(
+            method_name,
+            active_hcl_tokens(source),
+            message,
+        )
+
+    def topology_decoy_tokens(self, assignment_name, nested):
+        source_tokens = active_hcl_tokens(
+            (ROOT / "infrastructure/locals.tf").read_text()
+        )
+        local_blocks = blocks(source_tokens, "locals")
+        self.assertEqual(len(local_blocks), 1)
+        expressions = {
+            name: _assignment_values(local_blocks[0], name)
+            for name in ("server_nodes", "client_nodes")
+        }
+        self.assertEqual(
+            {name: len(values) for name, values in expressions.items()},
+            {"server_nodes": 1, "client_nodes": 1},
+        )
+        expressions = {name: values[0] for name, values in expressions.items()}
+
+        decoy_expression = expressions[assignment_name]
+        replacement = (
+            ["{", "decoy", "=", *decoy_expression, "}"]
+            if nested
+            else ["{", "}"]
+        )
+        expressions[assignment_name] = replacement
+        outside_decoy = (
+            [] if nested else ["decoy", "=", *decoy_expression]
+        )
+        return [
+            "locals",
+            "{",
+            "server_nodes",
+            "=",
+            *expressions["server_nodes"],
+            "client_nodes",
+            "=",
+            *expressions["client_nodes"],
+            *outside_decoy,
+            "}",
+        ]
+
+    def test_topology_contract_rejects_decoys_outside_node_maps(self):
+        for assignment_name in ("server_nodes", "client_nodes"):
+            with self.subTest(assignment=assignment_name):
+                self.assert_token_contract_rejects(
+                    "test_topology_is_subnet_relative_and_range_guarded",
+                    self.topology_decoy_tokens(assignment_name, nested=False),
+                    f"{assignment_name} must be the exact node-producing comprehension",
+                )
+
+    def test_topology_contract_rejects_decoys_nested_in_node_maps(self):
+        for assignment_name in ("server_nodes", "client_nodes"):
+            with self.subTest(assignment=assignment_name):
+                self.assert_token_contract_rejects(
+                    "test_topology_is_subnet_relative_and_range_guarded",
+                    self.topology_decoy_tokens(assignment_name, nested=True),
+                    f"{assignment_name} must be the exact node-producing comprehension",
+                )
+
+    def test_variable_contract_rejects_duplicate_variable_blocks(self):
+        source = (ROOT / "infrastructure/variables.tf").read_text()
+        duplicate_region = '''
+variable "region" {
+  type     = string
+  nullable = false
+
+  validation {
+    condition     = can(regex("^[a-z0-9]+(?:-[a-z0-9]+)+$", var.region))
+    error_message = "region must be a lowercase provider region slug such as us-ord."
+  }
+}
+'''
+
+        self.assert_contract_rejects(
+            "test_root_variable_validation_uses_only_safe_active_expressions",
+            source + duplicate_region,
+            "root variable blocks must be unique and exact",
+        )
+
+    def test_variable_contract_rejects_duplicate_required_assignments(self):
+        source_tokens = active_hcl_tokens(
+            (ROOT / "infrastructure/variables.tf").read_text()
+        )
+        duplicate_tokens = []
+        region_blocks = 0
+        for kind, labels, body in _block_entries(source_tokens):
+            if kind == "variable" and labels == ("region",):
+                body = [*body, "type", "=", "string"]
+                region_blocks += 1
+            duplicate_tokens.extend(
+                [kind, *(f'"{label}"' for label in labels), "{", *body, "}"]
+            )
+        self.assertEqual(region_blocks, 1)
+
+        self.assert_token_contract_rejects(
+            "test_root_variable_validation_uses_only_safe_active_expressions",
+            duplicate_tokens,
+            "wrong structural assignments for region",
+        )
+
     def test_block_and_assignment_helpers_ignore_nested_assignments(self):
         source = """
 module "fabric" {
