@@ -30,6 +30,13 @@ class FirewallContractTest(unittest.TestCase):
         self.assertEqual(len(matching), 1, f"expected one {name} assignment")
         return matching[0]
 
+    def child_module_tokens(self):
+        module = ROOT / "infrastructure/modules/firewalls"
+        tokens = []
+        for path in sorted(module.glob("*.tf")):
+            tokens.extend(self.tokens(path.relative_to(ROOT).as_posix()))
+        return tokens
+
     def test_child_has_the_exact_provider_boundary(self):
         module = ROOT / "infrastructure/modules/firewalls"
         self.assertEqual(
@@ -150,7 +157,7 @@ sort(distinct(compact([
             )
 
     def test_resource_renders_the_single_exported_contract_without_attachments(self):
-        tokens = self.tokens("infrastructure/modules/firewalls/main.tf")
+        tokens = self.child_module_tokens()
         resources = [entry for entry in _block_entries(tokens) if entry[0] == "resource"]
         self.assertEqual(
             [(kind, labels) for kind, labels, _ in resources],
@@ -168,10 +175,18 @@ sort(distinct(compact([
             ],
         )
         self.assertEqual(blocks(body, "outbound"), [])
+        self.assertEqual(
+            [(kind, labels) for kind, labels, _ in _block_entries(body)],
+            [("dynamic", ("inbound",))],
+        )
         dynamic = self.single_block(body, "dynamic", ("inbound",))
         self.assertEqual(
             assignments(dynamic),
             [("for_each", ["each", ".", "value", ".", "inbound"])],
+        )
+        self.assertEqual(
+            [(kind, labels) for kind, labels, _ in _block_entries(dynamic)],
+            [("content", ())],
         )
         content = self.single_block(dynamic, "content")
         self.assertEqual(
@@ -356,6 +371,27 @@ class FirewallContractMutationTest(unittest.TestCase):
         rebuilt.append("}")
         return rebuilt
 
+    def replace_sequence(self, tokens, expected, replacement):
+        index = next(
+            index
+            for index in range(len(tokens) - len(expected) + 1)
+            if tokens[index : index + len(expected)] == expected
+        )
+        return [*tokens[:index], *replacement, *tokens[index + len(expected) :]]
+
+    def role_resource_with_nested_block(self, nested_block):
+        tokens = self.source_tokens("infrastructure/modules/firewalls/main.tf")
+        body = blocks(tokens, "resource", ("linode_firewall", "role"))[0]
+        return [
+            "resource",
+            '"linode_firewall"',
+            '"role"',
+            "{",
+            *body,
+            *nested_block,
+            "}",
+        ]
+
     def test_mutation_harness_uses_the_injected_active_tokens(self):
         self.assert_rejects(
             "test_root_module_boundary_and_fallback_are_exact",
@@ -378,6 +414,62 @@ resource "linode_firewall" "unsafe" {
                     *self.source_tokens("infrastructure/modules/firewalls/main.tf"),
                     *unsafe,
                 ]
+            },
+        )
+
+    def test_sibling_file_firewall_resource_is_rejected(self):
+        unsafe = active_hcl_tokens(
+            '''
+resource "linode_firewall" "sibling" {
+  label = "unsafe"
+}
+'''
+        )
+        self.assert_rejects(
+            "test_resource_renders_the_single_exported_contract_without_attachments",
+            {
+                "infrastructure/modules/firewalls/outputs.tf": [
+                    *self.source_tokens("infrastructure/modules/firewalls/outputs.tf"),
+                    *unsafe,
+                ]
+            },
+        )
+
+    def test_sibling_file_firewall_device_is_rejected(self):
+        unsafe = active_hcl_tokens(
+            '''
+resource "linode_firewall_device" "sibling" {
+  firewall_id = 3000
+  entity_id = 1000
+  entity_type = "linode"
+}
+'''
+        )
+        self.assert_rejects(
+            "test_resource_renders_the_single_exported_contract_without_attachments",
+            {
+                "infrastructure/modules/firewalls/outputs.tf": [
+                    *self.source_tokens("infrastructure/modules/firewalls/outputs.tf"),
+                    *unsafe,
+                ]
+            },
+        )
+
+    def test_dynamic_outbound_nested_in_role_resource_is_rejected(self):
+        outbound = active_hcl_tokens(
+            '''
+dynamic "outbound" {
+  for_each = []
+  content {}
+}
+'''
+        )
+        self.assert_rejects(
+            "test_resource_renders_the_single_exported_contract_without_attachments",
+            {
+                "infrastructure/modules/firewalls/main.tf": self.role_resource_with_nested_block(
+                    outbound
+                )
             },
         )
 
@@ -491,6 +583,122 @@ locals {
                     *self.source_tokens("infrastructure/modules/firewalls/locals.tf"),
                     *duplicate,
                 ]
+            },
+        )
+
+    def test_unchunked_backup_sources_are_rejected(self):
+        self.assert_rejects(
+            "test_exact_matrix_and_safe_contract_sources",
+            {
+                "infrastructure/modules/firewalls/locals.tf": self.replace_local_assignment(
+                    "infrastructure/modules/firewalls/locals.tf",
+                    "general_backup_chunks",
+                    ["[", "local", ".", "general_ipv4", "]"],
+                )
+            },
+        )
+
+    def test_management_256_source_validation_is_rejected(self):
+        tokens = self.source_tokens("infrastructure/variables.tf")
+        self.assert_rejects(
+            "test_contract_outputs_are_numeric_and_root_limits_sources",
+            {
+                "infrastructure/variables.tf": self.replace_sequence(
+                    tokens,
+                    [
+                        "length",
+                        "(",
+                        "distinct",
+                        "(",
+                        "var",
+                        ".",
+                        "management_ipv4_cidrs",
+                        ")",
+                        ")",
+                        "<",
+                        "=",
+                        "255",
+                    ],
+                    [
+                        "length",
+                        "(",
+                        "distinct",
+                        "(",
+                        "var",
+                        ".",
+                        "management_ipv4_cidrs",
+                        ")",
+                        ")",
+                        "<",
+                        "=",
+                        "256",
+                    ],
+                )
+            },
+        )
+
+    def test_vault_256_source_validation_is_rejected(self):
+        tokens = self.source_tokens("infrastructure/variables.tf")
+        self.assert_rejects(
+            "test_contract_outputs_are_numeric_and_root_limits_sources",
+            {
+                "infrastructure/variables.tf": self.replace_sequence(
+                    tokens,
+                    [
+                        "length",
+                        "(",
+                        "distinct",
+                        "(",
+                        "var",
+                        ".",
+                        "vault_ipv4_cidrs",
+                        ")",
+                        ")",
+                        "<",
+                        "=",
+                        "255",
+                    ],
+                    [
+                        "length",
+                        "(",
+                        "distinct",
+                        "(",
+                        "var",
+                        ".",
+                        "vault_ipv4_cidrs",
+                        ")",
+                        ")",
+                        "<",
+                        "=",
+                        "256",
+                    ],
+                )
+            },
+        )
+
+    def test_server_vpc_rule_cannot_gain_nomad_4646(self):
+        tokens = self.source_tokens("infrastructure/modules/firewalls/locals.tf")
+        self.assert_rejects(
+            "test_exact_matrix_and_safe_contract_sources",
+            {
+                "infrastructure/modules/firewalls/locals.tf": self.replace_sequence(
+                    tokens,
+                    ['"4647-4648,8300-8302"'],
+                    ['"4646-4648,8300-8302"'],
+                )
+            },
+        )
+
+    def test_server_udp_serf_4648_cannot_be_removed(self):
+        tokens = self.source_tokens("infrastructure/modules/firewalls/locals.tf")
+        self.assert_rejects(
+            "test_exact_matrix_and_safe_contract_sources",
+            {
+                "infrastructure/modules/firewalls/locals.tf": self.replace_sequence(
+                    tokens,
+                    ['"4648,8301-8302"'],
+                    ['"8301-8302"'],
+                )
             },
         )
 
