@@ -104,8 +104,31 @@ run "recovery_firewall_contract" {
     recovery_only         = true
   }
   assert {
-    condition     = length(module.firewalls.firewall_contract.server.inbound) == 5 && !contains([for rule in module.firewalls.firewall_contract.server.inbound : rule.label], "nomad-backup-api-01")
-    error_message = "Recovery must retain three firewalls while omitting empty backup rules."
+    condition = (
+      module.firewalls.firewall_ids == { server = 3000, general = 3000, worker = 3000 } &&
+      module.firewalls.firewall_contract == {
+        server = { label = "recovery-nomad-server-fw", tags = ["nomad-cluster:example-nomad", "nomad-deployment:recovery-nomad"], inbound_policy = "DROP", outbound_policy = "ACCEPT", inbound = [
+          { label = "management-apis", action = "ACCEPT", protocol = "TCP", ports = "22,4646,8501", ipv4 = ["198.51.100.20/32"] },
+          { label = "vault-apis", action = "ACCEPT", protocol = "TCP", ports = "4646,8501", ipv4 = ["10.92.0.0/16"] },
+          { label = "nomad-peer-jwks", action = "ACCEPT", protocol = "TCP", ports = "4646", ipv4 = ["10.82.10.10/32", "10.82.10.11/32", "10.82.10.12/32"] },
+          { label = "cluster-tcp", action = "ACCEPT", protocol = "TCP", ports = "4647-4648,8300-8302", ipv4 = ["10.82.0.0/16"] },
+          { label = "cluster-udp", action = "ACCEPT", protocol = "UDP", ports = "4648,8301-8302", ipv4 = ["10.82.0.0/16"] },
+        ] }
+        general = { label = "recovery-nomad-general-fw", tags = ["nomad-cluster:example-nomad", "nomad-deployment:recovery-nomad"], inbound_policy = "DROP", outbound_policy = "ACCEPT", inbound = [
+          { label = "management-ssh", action = "ACCEPT", protocol = "TCP", ports = "22", ipv4 = ["198.51.100.20/32"] },
+          { label = "private-tcp", action = "ACCEPT", protocol = "TCP", ports = "8301,20000-32000", ipv4 = ["10.82.0.0/16"] },
+          { label = "private-udp", action = "ACCEPT", protocol = "UDP", ports = "8301,20000-32000", ipv4 = ["10.82.0.0/16"] },
+          { label = "ingress", action = "ACCEPT", protocol = "TCP", ports = "80,443", ipv4 = ["10.82.120.64/30"] },
+        ] }
+        worker = { label = "recovery-nomad-worker-fw", tags = ["nomad-cluster:example-nomad", "nomad-deployment:recovery-nomad"], inbound_policy = "DROP", outbound_policy = "ACCEPT", inbound = [
+          { label = "management-ssh", action = "ACCEPT", protocol = "TCP", ports = "22", ipv4 = ["198.51.100.20/32"] },
+          { label = "private-tcp", action = "ACCEPT", protocol = "TCP", ports = "8301,20000-32000", ipv4 = ["10.82.0.0/16"] },
+          { label = "private-udp", action = "ACCEPT", protocol = "UDP", ports = "8301,20000-32000", ipv4 = ["10.82.0.0/16"] },
+        ] }
+      } &&
+      alltrue([for role in values(module.firewalls.firewall_contract) : alltrue([for rule in role.inbound : length(rule.ipv4) > 0])])
+    )
+    error_message = "Recovery must retain all complete role contracts, numeric IDs, and non-empty source lists while omitting backup rules."
   }
 }
 
@@ -116,8 +139,28 @@ run "normalized_duplicate_sources" {
     vault_ipv4_cidrs      = ["10.91.1.0/24", "10.91.0.0/16", "10.91.1.0/24"]
   }
   assert {
-    condition     = module.firewalls.firewall_contract.server.inbound[0].ipv4 == ["198.51.100.10/32", "198.51.100.11/32"] && module.firewalls.firewall_contract.server.inbound[1].ipv4 == ["10.91.0.0/16", "10.91.1.0/24"]
-    error_message = "Management and Vault sources must be sorted and distinct."
+    condition = module.firewalls.firewall_contract == {
+      server = { label = "example-nomad-server-fw", tags = ["nomad-cluster:example-nomad", "nomad-deployment:example-nomad"], inbound_policy = "DROP", outbound_policy = "ACCEPT", inbound = [
+        { label = "management-apis", action = "ACCEPT", protocol = "TCP", ports = "22,4646,8501", ipv4 = ["198.51.100.10/32", "198.51.100.11/32"] },
+        { label = "vault-apis", action = "ACCEPT", protocol = "TCP", ports = "4646,8501", ipv4 = ["10.91.0.0/16", "10.91.1.0/24"] },
+        { label = "nomad-peer-jwks", action = "ACCEPT", protocol = "TCP", ports = "4646", ipv4 = ["10.82.10.10/32", "10.82.10.11/32", "10.82.10.12/32"] },
+        { label = "nomad-backup-api-01", action = "ACCEPT", protocol = "TCP", ports = "4646", ipv4 = ["10.82.120.70/32", "10.82.120.71/32"] },
+        { label = "cluster-tcp", action = "ACCEPT", protocol = "TCP", ports = "4647-4648,8300-8302", ipv4 = ["10.82.0.0/16"] },
+        { label = "cluster-udp", action = "ACCEPT", protocol = "UDP", ports = "4648,8301-8302", ipv4 = ["10.82.0.0/16"] },
+      ] }
+      general = { label = "example-nomad-general-fw", tags = ["nomad-cluster:example-nomad", "nomad-deployment:example-nomad"], inbound_policy = "DROP", outbound_policy = "ACCEPT", inbound = [
+        { label = "management-ssh", action = "ACCEPT", protocol = "TCP", ports = "22", ipv4 = ["198.51.100.10/32", "198.51.100.11/32"] },
+        { label = "private-tcp", action = "ACCEPT", protocol = "TCP", ports = "8301,20000-32000", ipv4 = ["10.82.0.0/16"] },
+        { label = "private-udp", action = "ACCEPT", protocol = "UDP", ports = "8301,20000-32000", ipv4 = ["10.82.0.0/16"] },
+        { label = "ingress", action = "ACCEPT", protocol = "TCP", ports = "80,443", ipv4 = ["10.82.120.64/30"] },
+      ] }
+      worker = { label = "example-nomad-worker-fw", tags = ["nomad-cluster:example-nomad", "nomad-deployment:example-nomad"], inbound_policy = "DROP", outbound_policy = "ACCEPT", inbound = [
+        { label = "management-ssh", action = "ACCEPT", protocol = "TCP", ports = "22", ipv4 = ["198.51.100.10/32", "198.51.100.11/32"] },
+        { label = "private-tcp", action = "ACCEPT", protocol = "TCP", ports = "8301,20000-32000", ipv4 = ["10.82.0.0/16"] },
+        { label = "private-udp", action = "ACCEPT", protocol = "UDP", ports = "8301,20000-32000", ipv4 = ["10.82.0.0/16"] },
+      ] }
+    }
+    error_message = "Duplicate management and Vault sources must normalize without changing any role rule."
   }
 }
 
@@ -132,12 +175,33 @@ run "backup_sources_are_chunked_at_255" {
   }
   assert {
     condition = (
+      [for rule in module.firewalls.firewall_contract.server.inbound : rule if !startswith(rule.label, "nomad-backup-api-")] == [
+        { label = "management-apis", action = "ACCEPT", protocol = "TCP", ports = "22,4646,8501", ipv4 = ["198.51.100.10/32"] },
+        { label = "vault-apis", action = "ACCEPT", protocol = "TCP", ports = "4646,8501", ipv4 = ["10.91.0.0/16"] },
+        { label = "nomad-peer-jwks", action = "ACCEPT", protocol = "TCP", ports = "4646", ipv4 = ["10.80.10.10/32", "10.80.10.11/32", "10.80.10.12/32"] },
+        { label = "cluster-tcp", action = "ACCEPT", protocol = "TCP", ports = "4647-4648,8300-8302", ipv4 = ["10.80.0.0/15"] },
+        { label = "cluster-udp", action = "ACCEPT", protocol = "UDP", ports = "4648,8301-8302", ipv4 = ["10.80.0.0/15"] },
+      ] &&
+      module.firewalls.firewall_contract.general == { label = "example-nomad-general-fw", tags = ["nomad-cluster:example-nomad", "nomad-deployment:example-nomad"], inbound_policy = "DROP", outbound_policy = "ACCEPT", inbound = [
+        { label = "management-ssh", action = "ACCEPT", protocol = "TCP", ports = "22", ipv4 = ["198.51.100.10/32"] },
+        { label = "private-tcp", action = "ACCEPT", protocol = "TCP", ports = "8301,20000-32000", ipv4 = ["10.80.0.0/15"] },
+        { label = "private-udp", action = "ACCEPT", protocol = "UDP", ports = "8301,20000-32000", ipv4 = ["10.80.0.0/15"] },
+        { label = "ingress", action = "ACCEPT", protocol = "TCP", ports = "80,443", ipv4 = ["10.81.0.0/30"] },
+      ] } &&
+      module.firewalls.firewall_contract.worker == { label = "example-nomad-worker-fw", tags = ["nomad-cluster:example-nomad", "nomad-deployment:example-nomad"], inbound_policy = "DROP", outbound_policy = "ACCEPT", inbound = [
+        { label = "management-ssh", action = "ACCEPT", protocol = "TCP", ports = "22", ipv4 = ["198.51.100.10/32"] },
+        { label = "private-tcp", action = "ACCEPT", protocol = "TCP", ports = "8301,20000-32000", ipv4 = ["10.80.0.0/15"] },
+        { label = "private-udp", action = "ACCEPT", protocol = "UDP", ports = "8301,20000-32000", ipv4 = ["10.80.0.0/15"] },
+      ] } &&
       [for rule in module.firewalls.firewall_contract.server.inbound : rule.label] == ["management-apis", "vault-apis", "nomad-peer-jwks", "nomad-backup-api-01", "nomad-backup-api-02", "cluster-tcp", "cluster-udp"] &&
-      [for rule in module.firewalls.firewall_contract.server.inbound : length(rule.ipv4) if startswith(rule.label, "nomad-backup-api-")] == [255, 1] &&
-      flatten([for rule in module.firewalls.firewall_contract.server.inbound : rule.ipv4 if startswith(rule.label, "nomad-backup-api-")]) == [for index in range(256) : "${cidrhost("10.81.0.0/16", index + 4)}/32"] &&
+      [for rule in module.firewalls.firewall_contract.server.inbound : rule.ipv4 if startswith(rule.label, "nomad-backup-api-")] == [
+        slice(sort([for index in range(256) : "${cidrhost("10.81.0.0/16", index + 4)}/32"]), 0, 255),
+        slice(sort([for index in range(256) : "${cidrhost("10.81.0.0/16", index + 4)}/32"]), 255, 256),
+      ] &&
+      flatten([for rule in module.firewalls.firewall_contract.server.inbound : rule.ipv4 if startswith(rule.label, "nomad-backup-api-")]) == sort([for index in range(256) : "${cidrhost("10.81.0.0/16", index + 4)}/32"]) &&
       length(distinct(flatten([for rule in module.firewalls.firewall_contract.server.inbound : rule.ipv4 if startswith(rule.label, "nomad-backup-api-")]))) == 256
     )
-    error_message = "256 general clients must become ordered 255-source and one-source backup rules."
+    error_message = "256 general clients must produce exact lexical 255/1 backup chunks without changing any other role rule."
   }
 }
 
@@ -147,8 +211,30 @@ run "management_255_sources_is_valid" {
     management_ipv4_cidrs = [for index in range(255) : "198.51.100.${index}/32"]
   }
   assert {
-    condition     = length(module.firewalls.firewall_contract.server.inbound[0].ipv4) == 255
-    error_message = "A management rule may contain exactly 255 sources."
+    condition = (
+      module.firewalls.firewall_contract.server.inbound[0] == {
+        label    = "management-apis"
+        action   = "ACCEPT"
+        protocol = "TCP"
+        ports    = "22,4646,8501"
+        ipv4     = sort([for index in range(255) : "198.51.100.${index}/32"])
+      } &&
+      module.firewalls.firewall_contract.general.inbound[0] == {
+        label    = "management-ssh"
+        action   = "ACCEPT"
+        protocol = "TCP"
+        ports    = "22"
+        ipv4     = sort([for index in range(255) : "198.51.100.${index}/32"])
+      } &&
+      module.firewalls.firewall_contract.worker.inbound[0] == {
+        label    = "management-ssh"
+        action   = "ACCEPT"
+        protocol = "TCP"
+        ports    = "22"
+        ipv4     = sort([for index in range(255) : "198.51.100.${index}/32"])
+      }
+    )
+    error_message = "Exactly 255 normalized management sources must remain complete role-specific management rules."
   }
 }
 
