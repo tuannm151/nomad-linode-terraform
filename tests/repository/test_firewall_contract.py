@@ -55,7 +55,7 @@ class FirewallContractTest(unittest.TestCase):
         main = self.tokens("infrastructure/main.tf")
         self.assertEqual(
             [(kind, labels) for kind, labels, _ in _block_entries(main)],
-            [("module", ("fabric",)), ("module", ("firewalls",))],
+            [("module", ("fabric",)), ("module", ("firewalls",)), ("module", ("server_pool",))],
         )
         firewalls = self.single_block(main, "module", ("firewalls",))
         self.assertEqual(

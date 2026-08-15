@@ -6,6 +6,18 @@ mock_provider "linode" {
       id = "3000"
     }
   }
+
+  mock_resource "linode_placement_group" {
+    defaults = { id = "4000", is_compliant = true, members = [] }
+  }
+
+  mock_resource "linode_instance" {
+    defaults = { id = "5000", private_ip_address = "192.168.128.10" }
+  }
+
+  mock_resource "linode_volume" {
+    defaults = { id = "6000", io_ready = true, encryption = "enabled" }
+  }
 }
 
 mock_provider "cloudflare" {
