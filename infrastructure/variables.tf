@@ -71,6 +71,7 @@ variable "management_ipv4_cidrs" {
   validation {
     condition = try(
       length(var.management_ipv4_cidrs) > 0 &&
+      length(distinct(var.management_ipv4_cidrs)) <= 255 &&
       alltrue([
         for cidr in var.management_ipv4_cidrs :
         try(
@@ -84,7 +85,7 @@ variable "management_ipv4_cidrs" {
       ]),
       false
     )
-    error_message = "management_ipv4_cidrs must contain canonical IPv4 CIDRs and must not include /0."
+    error_message = "management_ipv4_cidrs must contain 1-255 distinct canonical IPv4 CIDRs and must not include /0."
   }
 }
 
@@ -95,6 +96,7 @@ variable "vault_ipv4_cidrs" {
   validation {
     condition = try(
       length(var.vault_ipv4_cidrs) > 0 &&
+      length(distinct(var.vault_ipv4_cidrs)) <= 255 &&
       alltrue([
         for cidr in var.vault_ipv4_cidrs :
         try(
@@ -108,7 +110,7 @@ variable "vault_ipv4_cidrs" {
       ]),
       false
     )
-    error_message = "vault_ipv4_cidrs must contain canonical IPv4 CIDRs and must not include /0."
+    error_message = "vault_ipv4_cidrs must contain 1-255 distinct canonical IPv4 CIDRs and must not include /0."
   }
 }
 

@@ -1,5 +1,11 @@
 mock_provider "linode" {
   override_during = plan
+
+  mock_resource "linode_firewall" {
+    defaults = {
+      id = "3000"
+    }
+  }
 }
 
 mock_provider "cloudflare" {

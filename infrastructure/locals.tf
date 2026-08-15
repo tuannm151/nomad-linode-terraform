@@ -4,6 +4,20 @@ locals {
     "nomad-deployment:${var.deployment_name}",
   ])
 
+  nodebalancer_private_source_cidr = "192.168.255.0/24"
+
+  nodebalancer_backend_source_cidr = (
+    var.nodebalancer_backend_mode == "vpc" ?
+    try(
+      var.nodebalancer_vpc_ipv4_cidr != null &&
+      can(cidrhost(var.nodebalancer_vpc_ipv4_cidr, 0)) ?
+      var.nodebalancer_vpc_ipv4_cidr :
+      local.nodebalancer_private_source_cidr,
+      local.nodebalancer_private_source_cidr,
+    ) :
+    local.nodebalancer_private_source_cidr
+  )
+
   derived_label_contract = {
     server_volume    = { value = "${var.deployment_name}-server-3-data", max = 32 }
     server_firewall  = { value = "${var.deployment_name}-server-fw", max = 32 }
@@ -40,4 +54,15 @@ locals {
       })
     }
   ]...)
+
+  server_vpc_ipv4_cidrs = sort(distinct(compact([
+    for node_key in sort(keys(local.server_nodes)) :
+    try(local.server_nodes[node_key].vpc_ipv4_cidr, null)
+  ])))
+
+  general_client_vpc_ipv4_cidrs = sort(distinct(compact([
+    for node_key in sort(keys(local.client_nodes)) :
+    try(local.client_nodes[node_key].vpc_ipv4_cidr, null)
+    if try(local.client_nodes[node_key].pool == "general", false)
+  ])))
 }
