@@ -21,6 +21,57 @@ VOLUME_ADDRESSES = [
     'module.server_pool.linode_volume.server_data["server-3"]',
 ]
 
+SERVER_NODES_VALIDATION = active_hcl_tokens(
+    """try(
+  toset(keys(var.server_nodes)) == toset(["server-1", "server-2", "server-3"]) &&
+  alltrue([for key, node in var.server_nodes :
+    node.count == 3 &&
+    node.type == "g6-standard-2" &&
+    node.image == "linode/ubuntu24.04" &&
+    node.data_volume_gib >= 50 && floor(node.data_volume_gib) == node.data_volume_gib &&
+    node.label == "${var.deployment_name}-${key}" &&
+    node.role == "server" && node.pool == "server" && node.instance_key == key &&
+    node.subnet_id > 0 &&
+    node.vpc_ipv4 == cidrhost(node.vpc_ipv4_cidr, 0) &&
+    tonumber(split("/", node.vpc_ipv4_cidr)[1]) == 32
+  ]),
+  false,
+)"""
+)
+
+PLACEMENT_GROUP_OUTPUT = active_hcl_tokens(
+    """{
+  id = tonumber(linode_placement_group.server.id)
+  label = linode_placement_group.server.label
+  region = var.region
+  placement_group_type = "anti_affinity:local"
+  placement_group_policy = "strict"
+  cluster_name = var.cluster_name
+  deployment_name = var.deployment_name
+}"""
+)
+
+SERVER_NODES_OUTPUT = active_hcl_tokens(
+    """{
+  for key, node in var.server_nodes : key => {
+    id = tonumber(linode_instance.server[key].id)
+    label = linode_instance.server[key].label
+    role = node.role
+    pool = node.pool
+    instance_key = node.instance_key
+    vpc_ipv4 = node.vpc_ipv4
+    private_ipv4 = linode_instance.server[key].private_ip_address
+    volume = {
+      id = tonumber(linode_volume.server_data[key].id)
+      label = linode_volume.server_data[key].label
+      size = linode_volume.server_data[key].size
+      encryption = linode_volume.server_data[key].encryption
+      attached_instance_id = linode_volume.server_data[key].linode_id
+    }
+  }
+}"""
+)
+
 
 class ServerPoolContractTest(unittest.TestCase):
     """Active-HCL guardrails for the protected, separately-attached server pool."""
@@ -71,6 +122,18 @@ class ServerPoolContractTest(unittest.TestCase):
                 return [*tokens[:index], *new, *tokens[index + len(old) :]]
         raise AssertionError(f"missing active token sequence: {old}")
 
+    @staticmethod
+    def recursive_block_headers(tokens):
+        headers = []
+
+        def visit(body):
+            for kind, labels, nested in _block_entries(body):
+                headers.append((kind, labels))
+                visit(nested)
+
+        visit(tokens)
+        return headers
+
     def test_server_pool_child_has_exact_pinned_file_boundary(self):
         module = ROOT / "infrastructure/modules/server_pool"
         self.assertEqual(
@@ -89,6 +152,45 @@ class ServerPoolContractTest(unittest.TestCase):
             [("linode", ["{", "source", "=", '"linode/linode"', "version", "=", '"= 4.2.0"', "}"])],
         )
         self.assertEqual(len(_block_entries(tokens)), 1)
+
+    def test_server_pool_child_rejects_every_unapproved_top_level_and_nested_block(self):
+        expected = {
+            "infrastructure/modules/server_pool/versions.tf": [
+                ("terraform", ()),
+                ("required_providers", ()),
+            ],
+            "infrastructure/modules/server_pool/variables.tf": [
+                ("variable", ("cluster_name",)),
+                ("variable", ("deployment_name",)),
+                ("variable", ("region",)),
+                ("variable", ("authorized_keys",)),
+                ("variable", ("firewall_id",)),
+                ("variable", ("identity_tags",)),
+                ("validation", ()),
+                ("variable", ("server_nodes",)),
+                ("validation", ()),
+            ],
+            "infrastructure/modules/server_pool/locals.tf": [("locals", ())],
+            "infrastructure/modules/server_pool/main.tf": [
+                ("resource", ("linode_placement_group", "server")),
+                ("resource", ("linode_instance", "server")),
+                ("interface", ()),
+                ("interface", ()),
+                ("ipv4", ()),
+                ("placement_group", ()),
+                ("resource", ("linode_volume", "server_data")),
+            ],
+            "infrastructure/modules/server_pool/outputs.tf": [
+                ("output", ("identity_tags",)),
+                ("output", ("placement_group",)),
+                ("output", ("server_nodes",)),
+            ],
+        }
+        forbidden = {"data", "module", "dynamic", "lifecycle", "provisioner"}
+        for relative_path, expected_headers in expected.items():
+            headers = self.recursive_block_headers(self.tokens(relative_path))
+            self.assertEqual(headers, expected_headers, relative_path)
+            self.assertTrue(forbidden.isdisjoint(kind for kind, _ in headers), relative_path)
 
     def test_server_pool_variable_contract_is_exact_and_non_narrowing(self):
         tokens = self.tokens("infrastructure/modules/server_pool/variables.tf")
@@ -149,24 +251,13 @@ vpc_ipv4_cidr = string
             ),
         )
         validation = self.single_block(nodes, "validation")
-        condition = self.assignment(validation, "condition")
-        for expected in (
-            ("toset", "(", "keys", "(", "var", ".", "server_nodes", ")", ")", "=", "=", "toset", "(", "[", '"server-1"', ",", '"server-2"', ",", '"server-3"', "]", ")"),
-            ("node", ".", "count", "=", "=", "3"),
-            ("node", ".", "type", "=", "=", '"g6-standard-2"'),
-            ("node", ".", "image", "=", "=", '"linode/ubuntu24.04"'),
-            ("node", ".", "data_volume_gib", ">", "=", "50"),
-            ("floor", "(", "node", ".", "data_volume_gib", ")", "=", "=", "node", ".", "data_volume_gib"),
-            ("node", ".", "label", "=", "=", '"${var.deployment_name}-${key}"'),
-            ("node", ".", "role", "=", "=", '"server"'),
-            ("node", ".", "pool", "=", "=", '"server"'),
-            ("node", ".", "instance_key", "=", "=", "key"),
-            ("node", ".", "subnet_id", ">", "0"),
-            ("node", ".", "vpc_ipv4", "=", "=", "cidrhost", "(", "node", ".", "vpc_ipv4_cidr", ",", "0", ")"),
-            ("tonumber", "(", "split", "(", '"/"', ",", "node", ".", "vpc_ipv4_cidr", ")", "[", "1", "]", ")", "=", "=", "32"),
-        ):
-            self.assertIn(list(expected), [condition[index : index + len(expected)] for index in range(len(condition) - len(expected) + 1)])
-        self.assertNotIn(["node", ".", "data_volume_gib", "=", "=", "50"], [condition[index : index + 7] for index in range(len(condition) - 6)])
+        self.assertEqual(assignments(validation), [
+            ("condition", SERVER_NODES_VALIDATION),
+            (
+                "error_message",
+                ['"server_nodes must be the three validated server-1 through server-3 Ubuntu 24.04 g6-standard-2 topology objects with fixed VPC /32 addresses and integer data volumes of at least 50 GiB."'],
+            ),
+        ])
 
     def test_root_wires_only_existing_server_topology_and_server_firewall(self):
         main = self.tokens("infrastructure/main.tf")
@@ -228,6 +319,10 @@ vpc_ipv4_cidr = string
                 ("interface_generation", ['"legacy_config"']),
             ],
         )
+        self.assertEqual(
+            [(kind, labels) for kind, labels, _ in _block_entries(instance)],
+            [("interface", ()), ("interface", ()), ("placement_group", ())],
+        )
         interfaces = blocks(instance, "interface")
         self.assertEqual(len(interfaces), 2)
         self.assertEqual(assignments(interfaces[0]), [("purpose", ['"public"'])])
@@ -262,6 +357,7 @@ vpc_ipv4_cidr = string
                 ("encryption", ['"enabled"']),
             ],
         )
+        self.assertEqual(_block_entries(volume), [])
         forbidden = {"disk", "config", "linode_instance_config", "linode_volume_attachment", "provisioner", "user_data", "stackscript"}
         self.assertTrue(forbidden.isdisjoint(tokens))
         self.assertEqual(SERVER_ADDRESSES, [f'module.server_pool.linode_instance.server["server-{index}"]' for index in range(1, 4)])
@@ -274,24 +370,19 @@ vpc_ipv4_cidr = string
             [("output", ("identity_tags",)), ("output", ("placement_group",)), ("output", ("server_nodes",))],
         )
         self.assertEqual(self.assignment(self.single_block(outputs, "output", ("identity_tags",)), "value"), ["local", ".", "identity_tags"])
-        placement = self.assignment(self.single_block(outputs, "output", ("placement_group",)), "value")
-        self.assertIn(["id", "=", "tonumber", "(", "linode_placement_group", ".", "server", ".", "id", ")"], [placement[index:index + 10] for index in range(len(placement) - 9)])
-        for token in ('"anti_affinity:local"', '"strict"'):
-            self.assertIn(token, placement)
-        nodes = self.assignment(self.single_block(outputs, "output", ("server_nodes",)), "value")
-        for expected in (
-            ["id", "=", "tonumber", "(", "linode_instance", ".", "server", "[", "key", "]", ".", "id", ")"],
-            ["id", "=", "tonumber", "(", "linode_volume", ".", "server_data", "[", "key", "]", ".", "id", ")"],
-            ["attached_instance_id", "=", "linode_volume", ".", "server_data", "[", "key", "]", ".", "linode_id"],
-            ["private_ipv4", "=", "linode_instance", ".", "server", "[", "key", "]", ".", "private_ip_address"],
-        ):
-            self.assertIn(expected, [nodes[index:index + len(expected)] for index in range(len(nodes) - len(expected) + 1)])
-        self.assertNotIn("public_ip", nodes)
+        self.assertEqual(
+            self.assignment(self.single_block(outputs, "output", ("placement_group",)), "value"),
+            PLACEMENT_GROUP_OUTPUT,
+        )
+        self.assertEqual(
+            self.assignment(self.single_block(outputs, "output", ("server_nodes",)), "value"),
+            SERVER_NODES_OUTPUT,
+        )
         expected_defaults = {
-            "linode_firewall": ['"3000"'],
-            "linode_placement_group": ['"4000"'],
-            "linode_instance": ['"5000"'],
-            "linode_volume": ['"6000"'],
+            "linode_firewall": ["{", "id", "=", '"3000"', "}"],
+            "linode_placement_group": ["{", "id", "=", '"4000"', ",", "is_compliant", "=", "true", ",", "members", "=", "[", "]", "}"],
+            "linode_instance": ["{", "id", "=", '"5000"', ",", "private_ip_address", "=", '"192.168.128.10"', "}"],
+            "linode_volume": ["{", "id", "=", '"6000"', ",", "io_ready", "=", "true", ",", "encryption", "=", '"enabled"', "}"],
         }
         for relative_path in (
             "infrastructure/tests/validation.tftest.hcl",
@@ -300,9 +391,9 @@ vpc_ipv4_cidr = string
         ):
             native = self.tokens(relative_path)
             provider = self.single_block(native, "mock_provider", ("linode",))
-            for resource, identifier in expected_defaults.items():
+            for resource, defaults in expected_defaults.items():
                 mock = self.single_block(provider, "mock_resource", (resource,))
-                self.assertIn(identifier[0], self.assignment(mock, "defaults"))
+                self.assertEqual(self.assignment(mock, "defaults"), defaults)
 
     def test_mutation_guards_reject_unsafe_active_hcl_but_ignore_comments_and_heredocs(self):
         main = self.tokens("infrastructure/modules/server_pool/main.tf")
@@ -390,6 +481,284 @@ EOT
                 )
             },
         )
+
+    def test_server_nodes_validation_disjunction_is_rejected(self):
+        variables = self.tokens("infrastructure/modules/server_pool/variables.tf")
+        self.assert_rejects(
+            "test_server_pool_variable_contract_is_exact_and_non_narrowing",
+            {
+                "infrastructure/modules/server_pool/variables.tf": self.replace_sequence(
+                    variables,
+                    ["false", ",", ")"],
+                    ["false", ",", ")", "|", "|", "true"],
+                )
+            },
+        )
+
+    def test_volume_replace_trigger_lifecycle_is_rejected(self):
+        main = self.tokens("infrastructure/modules/server_pool/main.tf")
+        lifecycle = active_hcl_tokens(
+            """lifecycle {
+  replace_triggered_by = [linode_instance.server[each.key]]
+}"""
+        )
+        self.assert_rejects(
+            "test_server_data_volumes_are_separate_stable_encrypted_attachments",
+            {"infrastructure/modules/server_pool/main.tf": [*main[:-1], *lifecycle, main[-1]]},
+        )
+
+    def test_dynamic_third_interface_is_rejected(self):
+        main = self.tokens("infrastructure/modules/server_pool/main.tf")
+        dynamic_interface = active_hcl_tokens(
+            """dynamic "interface" {
+  for_each = [1]
+  content {
+    purpose = "public"
+  }
+}"""
+        )
+        self.assert_rejects(
+            "test_three_keyed_servers_have_exact_network_identity_and_placement",
+            {
+                "infrastructure/modules/server_pool/main.tf": self.replace_sequence(
+                    main,
+                    ["placement_group", "{"],
+                    [*dynamic_interface, "placement_group", "{"],
+                )
+            },
+        )
+
+    def test_raw_placement_group_id_cannot_hide_behind_a_nested_numeric_decoy(self):
+        outputs = self.tokens("infrastructure/modules/server_pool/outputs.tf")
+        self.assert_rejects(
+            "test_typed_outputs_and_mock_defaults_are_safe",
+            {
+                "infrastructure/modules/server_pool/outputs.tf": self.replace_sequence(
+                    outputs,
+                    ["id", "=", "tonumber", "(", "linode_placement_group", ".", "server", ".", "id", ")"],
+                    [
+                        "id", "=", "linode_placement_group", ".", "server", ".", "id", ",",
+                        "decoy", "=", "{", "id", "=", "tonumber", "(", "linode_placement_group", ".", "server", ".", "id", ")", "}",
+                    ],
+                )
+            },
+        )
+
+    def test_mutation_harness_uses_injected_active_tokens(self):
+        main = self.tokens("infrastructure/modules/server_pool/main.tf")
+        self.assert_rejects(
+            "test_exact_strict_placement_group_contract",
+            {
+                "infrastructure/modules/server_pool/main.tf": self.replace_sequence(
+                    main, ['"strict"'], ['"flexible"']
+                )
+            },
+        )
+
+    def test_sibling_file_unapproved_data_module_and_workload_blocks_are_rejected(self):
+        locals_tokens = self.tokens("infrastructure/modules/server_pool/locals.tf")
+        fixtures = {
+            "data": active_hcl_tokens('data "linode_account" "unsafe" {}'),
+            "module": active_hcl_tokens('module "unsafe" { source = "./unsafe" }'),
+            "workload": active_hcl_tokens('resource "nomad_job" "unsafe" {}'),
+        }
+        for name, fixture in fixtures.items():
+            with self.subTest(block=name):
+                self.assert_rejects(
+                    "test_server_pool_child_rejects_every_unapproved_top_level_and_nested_block",
+                    {"infrastructure/modules/server_pool/locals.tf": [*locals_tokens, *fixture]},
+                )
+
+    def test_data_volume_upper_bound_that_excludes_51_gib_is_rejected(self):
+        variables = self.tokens("infrastructure/modules/server_pool/variables.tf")
+        self.assert_rejects(
+            "test_server_pool_variable_contract_is_exact_and_non_narrowing",
+            {
+                "infrastructure/modules/server_pool/variables.tf": self.replace_sequence(
+                    variables,
+                    ["false", ",", ")"],
+                    [
+                        "false", ",", ")", "&&", "alltrue", "(", "[", "for", "key", ",", "node", "in",
+                        "var", ".", "server_nodes", ":", "node", ".", "data_volume_gib", "<", "=", "50", "]", ")",
+                    ],
+                )
+            },
+        )
+
+    def test_data_volume_exact_50_narrowing_is_rejected(self):
+        variables = self.tokens("infrastructure/modules/server_pool/variables.tf")
+        self.assert_rejects(
+            "test_server_pool_variable_contract_is_exact_and_non_narrowing",
+            {
+                "infrastructure/modules/server_pool/variables.tf": self.replace_sequence(
+                    variables,
+                    ["node", ".", "data_volume_gib", ">", "=", "50"],
+                    ["node", ".", "data_volume_gib", "=", "=", "50"],
+                )
+            },
+        )
+
+    def test_relaxed_key_set_and_fractional_volume_validation_are_rejected(self):
+        variables = self.tokens("infrastructure/modules/server_pool/variables.tf")
+        mutations = {
+            "key-set": self.replace_sequence(
+                variables,
+                ['"server-1"', ",", '"server-2"', ",", '"server-3"'],
+                ['"server-1"', ",", '"server-2"'],
+            ),
+            "integer": self.replace_sequence(
+                variables,
+                ["floor", "(", "node", ".", "data_volume_gib", ")", "=", "=", "node", ".", "data_volume_gib"],
+                ["true"],
+            ),
+        }
+        for name, mutated in mutations.items():
+            with self.subTest(validation=name):
+                self.assert_rejects(
+                    "test_server_pool_variable_contract_is_exact_and_non_narrowing",
+                    {"infrastructure/modules/server_pool/variables.tf": mutated},
+                )
+
+    def test_instance_and_volume_raw_ids_cannot_hide_behind_numeric_decoys(self):
+        outputs = self.tokens("infrastructure/modules/server_pool/outputs.tf")
+        mutations = {
+            "instance": self.replace_sequence(
+                outputs,
+                ["id", "=", "tonumber", "(", "linode_instance", ".", "server", "[", "key", "]", ".", "id", ")"],
+                [
+                    "id", "=", "linode_instance", ".", "server", "[", "key", "]", ".", "id", ",",
+                    "decoy", "=", "{", "id", "=", "tonumber", "(", "linode_instance", ".", "server", "[", "key", "]", ".", "id", ")", "}",
+                ],
+            ),
+            "volume": self.replace_sequence(
+                outputs,
+                ["id", "=", "tonumber", "(", "linode_volume", ".", "server_data", "[", "key", "]", ".", "id", ")"],
+                [
+                    "id", "=", "linode_volume", ".", "server_data", "[", "key", "]", ".", "id", ",",
+                    "decoy", "=", "{", "id", "=", "tonumber", "(", "linode_volume", ".", "server_data", "[", "key", "]", ".", "id", ")", "}",
+                ],
+            ),
+        }
+        for resource, mutated in mutations.items():
+            with self.subTest(resource=resource):
+                self.assert_rejects(
+                    "test_typed_outputs_and_mock_defaults_are_safe",
+                    {"infrastructure/modules/server_pool/outputs.tf": mutated},
+                )
+
+    def test_network_and_attachment_surface_mutations_are_rejected(self):
+        main = self.tokens("infrastructure/modules/server_pool/main.tf")
+        mutations = {
+            "missing-public-interface": self.replace_sequence(
+                main,
+                ["interface", "{", "purpose", "=", '"public"', "}"],
+                [],
+            ),
+            "vpc-auto-address": self.replace_sequence(
+                main,
+                ["vpc", "=", "each", ".", "value", ".", "vpc_ipv4"],
+                [],
+            ),
+            "inline-disk": self.replace_sequence(
+                main,
+                ["placement_group", "{"],
+                ["disk", "{", "size", "=", "50", "}", "placement_group", "{"],
+            ),
+            "wrong-volume-key": self.replace_sequence(
+                main,
+                ["linode_instance", ".", "server", "[", "each", ".", "key", "]"],
+                ["linode_instance", ".", "server", "[", '"server-1"', "]"],
+            ),
+        }
+        targets = {
+            "missing-public-interface": "test_three_keyed_servers_have_exact_network_identity_and_placement",
+            "vpc-auto-address": "test_three_keyed_servers_have_exact_network_identity_and_placement",
+            "inline-disk": "test_three_keyed_servers_have_exact_network_identity_and_placement",
+            "wrong-volume-key": "test_server_data_volumes_are_separate_stable_encrypted_attachments",
+        }
+        for name, mutated in mutations.items():
+            with self.subTest(surface=name):
+                self.assert_rejects(
+                    targets[name],
+                    {"infrastructure/modules/server_pool/main.tf": mutated},
+                )
+
+    def test_placement_identity_and_unmanaged_resource_mutations_are_rejected(self):
+        main = self.tokens("infrastructure/modules/server_pool/main.tf")
+        mutations = {
+            "cluster-derived-label": self.replace_sequence(
+                main,
+                ["label", "=", '"${var.deployment_name}-server"'],
+                ["label", "=", '"${var.cluster_name}-server"'],
+            ),
+            "placement-tag": self.replace_sequence(
+                main,
+                ["placement_group_policy", "=", '"strict"'],
+                ["placement_group_policy", "=", '"strict"', "tags", "=", "local", ".", "identity_tags"],
+            ),
+            "placement-assignment-resource": [
+                *main,
+                *active_hcl_tokens('resource "linode_placement_group_assignment" "unsafe" {}'),
+            ],
+            "missing-server-data": self.replace_sequence(
+                main,
+                ['"linode_volume"', '"server_data"'],
+                ['"linode_volume"', '"not_server_data"'],
+            ),
+        }
+        targets = {
+            "cluster-derived-label": "test_exact_strict_placement_group_contract",
+            "placement-tag": "test_exact_strict_placement_group_contract",
+            "placement-assignment-resource": "test_server_data_volumes_are_separate_stable_encrypted_attachments",
+            "missing-server-data": "test_server_data_volumes_are_separate_stable_encrypted_attachments",
+        }
+        for name, mutated in mutations.items():
+            with self.subTest(placement=name):
+                self.assert_rejects(
+                    targets[name],
+                    {"infrastructure/modules/server_pool/main.tf": mutated},
+                )
+
+    def test_identity_validation_and_instance_configuration_escape_hatches_are_rejected(self):
+        variables = self.tokens("infrastructure/modules/server_pool/variables.tf")
+        main = self.tokens("infrastructure/modules/server_pool/main.tf")
+        identity = self.single_block(variables, "variable", ("identity_tags",))
+        identity_condition = self.assignment(
+            self.single_block(identity, "validation"), "condition"
+        )
+        self.assert_rejects(
+            "test_server_pool_variable_contract_is_exact_and_non_narrowing",
+            {
+                "infrastructure/modules/server_pool/variables.tf": self.replace_sequence(
+                    variables,
+                    identity_condition,
+                    ["true"],
+                )
+            },
+        )
+        mutations = {
+            "inline-config": self.replace_sequence(
+                main,
+                ["placement_group", "{"],
+                ["config", "{", "label", "=", '"unsafe"', "}", "placement_group", "{"],
+            ),
+            "user-data": self.replace_sequence(
+                main,
+                ["interface_generation", "=", '"legacy_config"'],
+                ["interface_generation", "=", '"legacy_config"', "user_data", "=", '"unsafe"'],
+            ),
+            "provisioner": self.replace_sequence(
+                main,
+                ["placement_group", "{"],
+                ["provisioner", '"local-exec"', "{", "command", "=", '"unsafe"', "}", "placement_group", "{"],
+            ),
+        }
+        for name, mutated in mutations.items():
+            with self.subTest(escape_hatch=name):
+                self.assert_rejects(
+                    "test_three_keyed_servers_have_exact_network_identity_and_placement",
+                    {"infrastructure/modules/server_pool/main.tf": mutated},
+                )
 
 
 if __name__ == "__main__":
