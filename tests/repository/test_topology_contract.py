@@ -6,6 +6,19 @@ from tests.repository.test_layout import ROOT, active_hcl_tokens
 
 IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*")
 
+EXPECTED_ROOT_OUTPUT_HEADERS = [
+    ("output", (name,))
+    for name in (
+        "cluster",
+        "nodes",
+        "nodebalancer",
+        "dns_records",
+        "firewall_ids",
+        "placement_group_ids",
+        "ansible_inventory",
+    )
+]
+
 
 def _block_open_at(tokens, index):
     if index >= len(tokens) or not IDENTIFIER.fullmatch(tokens[index]):
@@ -208,7 +221,7 @@ class TopologyContractTest(unittest.TestCase):
         )
         self.assertEqual(len(_block_entries(tokens)), 1)
 
-    def test_root_has_only_the_selected_region_and_five_modules_and_no_resources_checks_or_outputs(self):
+    def test_root_has_only_the_selected_region_five_modules_and_exact_outputs(self):
         infrastructure = ROOT / "infrastructure"
         root_tf_files = sorted(infrastructure.glob("*.tf"))
         self.assertTrue(root_tf_files)
@@ -216,7 +229,15 @@ class TopologyContractTest(unittest.TestCase):
             with self.subTest(path=path.name):
                 tokens = active_hcl_tokens(path.read_text())
                 self.assertEqual(blocks(tokens, "resource"), [])
-                self.assertEqual(blocks(tokens, "output"), [])
+                output_headers = [
+                    (kind, labels)
+                    for kind, labels, _ in _block_entries(tokens)
+                    if kind == "output"
+                ]
+                self.assertEqual(
+                    output_headers,
+                    EXPECTED_ROOT_OUTPUT_HEADERS if path.name == "outputs.tf" else [],
+                )
                 self.assertEqual(blocks(tokens, "check"), [])
 
         main = self.tokens("infrastructure/main.tf")

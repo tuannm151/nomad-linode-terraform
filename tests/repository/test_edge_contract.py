@@ -3,6 +3,7 @@ import unittest
 
 from tests.repository.test_layout import ROOT, active_hcl_tokens
 from tests.repository.test_topology_contract import (
+    EXPECTED_ROOT_OUTPUT_HEADERS,
     _assignment_values,
     _block_entries,
     assignments,
@@ -435,11 +436,20 @@ class EdgeContractTest(unittest.TestCase):
         self.assertNotIn("linode_api_version", tokens)
         self.assertNotIn("public_ipv4", tokens)
 
-    def test_root_wiring_is_direct_production_only_and_output_free(self):
+    def test_root_wiring_is_direct_production_only_with_exact_outputs(self):
         for path in sorted((ROOT / "infrastructure").glob("*.tf")):
             tokens = active_hcl_tokens(path.read_text())
             self.assertEqual(blocks(tokens, "resource"), [], path.name)
-            self.assertEqual(blocks(tokens, "output"), [], path.name)
+            output_headers = [
+                (kind, labels)
+                for kind, labels, _ in _block_entries(tokens)
+                if kind == "output"
+            ]
+            self.assertEqual(
+                output_headers,
+                EXPECTED_ROOT_OUTPUT_HEADERS if path.name == "outputs.tf" else [],
+                path.name,
+            )
             self.assertEqual(blocks(tokens, "check"), [], path.name)
 
         main = self.tokens("infrastructure/main.tf")
@@ -643,7 +653,7 @@ class EdgeContractTest(unittest.TestCase):
         }
         self.assertTrue(forbidden.isdisjoint(tokens))
 
-    def test_all_five_native_suites_share_exact_provider_mocks(self):
+    def test_all_six_native_suites_share_exact_provider_mocks(self):
         linode_defaults = {
             "linode_firewall": active_hcl_tokens('{ id = "3000" }'),
             "linode_placement_group": active_hcl_tokens('{ id = "4000", is_compliant = true, members = [] }'),
@@ -672,6 +682,7 @@ class EdgeContractTest(unittest.TestCase):
             "infrastructure/tests/server_pool.tftest.hcl",
             "infrastructure/tests/client_pool.tftest.hcl",
             "infrastructure/tests/edge.tftest.hcl",
+            "infrastructure/tests/outputs.tftest.hcl",
         )
         expected_linode_headers = [
             ("mock_resource", ("linode_firewall",)),
@@ -901,7 +912,7 @@ class EdgeContractMutationTest(unittest.TestCase):
     def test_root_rejects_decoys_wrong_pool_and_recovery_bypasses(self):
         path = "infrastructure/main.tf"
         source = self.source_tokens(path)
-        method = "test_root_wiring_is_direct_production_only_and_output_free"
+        method = "test_root_wiring_is_direct_production_only_with_exact_outputs"
         self.assertEqual(len(blocks(source, "module", ("edge",))), 1, "missing required module edge")
         mutations = (
             self.replace_once(source, active_hcl_tokens("var.recovery_only ? {} : { production = true }"), active_hcl_tokens("{ production = true }")),
@@ -1120,7 +1131,7 @@ override_resource {
     def test_native_mock_contract_rejects_alias_partial_or_zone_level_decoys(self):
         path = "infrastructure/tests/edge.tftest.hcl"
         source = self.source_tokens(path)
-        method = "test_all_five_native_suites_share_exact_provider_mocks"
+        method = "test_all_six_native_suites_share_exact_provider_mocks"
         cases = (
             (['"edge-test-etag"'], ['"wrong-etag"']),
             (['"103.21.244.0/22"'], ['"0.0.0.0/0"']),

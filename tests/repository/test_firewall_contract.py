@@ -2,6 +2,7 @@ import unittest
 
 from tests.repository.test_layout import ROOT, active_hcl_tokens
 from tests.repository.test_topology_contract import (
+    EXPECTED_ROOT_OUTPUT_HEADERS,
     _assignment_values,
     _block_entries,
     assignments,
@@ -82,6 +83,19 @@ class FirewallContractTest(unittest.TestCase):
         self.assertEqual(assignments(providers[0]), [("linode", ["{", "source", "=", '"linode/linode"', "version", "=", '"= 4.2.0"', "}"])])
 
     def test_root_module_boundary_and_fallback_are_exact(self):
+        for path in sorted((ROOT / "infrastructure").glob("*.tf")):
+            tokens = active_hcl_tokens(path.read_text())
+            output_headers = [
+                (kind, labels)
+                for kind, labels, _ in _block_entries(tokens)
+                if kind == "output"
+            ]
+            self.assertEqual(
+                output_headers,
+                EXPECTED_ROOT_OUTPUT_HEADERS if path.name == "outputs.tf" else [],
+                path.name,
+            )
+
         main = self.tokens("infrastructure/main.tf")
         self.assertEqual(
             [(kind, labels) for kind, labels, _ in _block_entries(main)],
@@ -353,6 +367,7 @@ locals {
         for relative_path in (
             "infrastructure/tests/validation.tftest.hcl",
             "infrastructure/tests/firewalls.tftest.hcl",
+            "infrastructure/tests/outputs.tftest.hcl",
         ):
             native = self.tokens(relative_path)
             linode = self.single_block(native, "mock_provider", ("linode",))

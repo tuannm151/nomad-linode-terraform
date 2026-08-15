@@ -2,6 +2,7 @@ import unittest
 
 from tests.repository.test_layout import ROOT, active_hcl_tokens
 from tests.repository.test_topology_contract import (
+    EXPECTED_ROOT_OUTPUT_HEADERS,
     _assignment_values,
     _block_entries,
     assignments,
@@ -286,10 +287,18 @@ vpc_ipv4_cidr = string
                 ("server_nodes", ["local", ".", "server_nodes"]),
             ],
         )
-        for relative_path in ("infrastructure/main.tf", "infrastructure/locals.tf", "infrastructure/variables.tf", "infrastructure/providers.tf", "infrastructure/versions.tf", "infrastructure/backend.tf"):
+        for relative_path in ("infrastructure/main.tf", "infrastructure/locals.tf", "infrastructure/variables.tf", "infrastructure/providers.tf", "infrastructure/versions.tf", "infrastructure/backend.tf", "infrastructure/outputs.tf"):
             tokens = self.tokens(relative_path)
             self.assertEqual(blocks(tokens, "resource"), [])
-            self.assertEqual(blocks(tokens, "output"), [])
+            output_headers = [
+                (kind, labels)
+                for kind, labels, _ in _block_entries(tokens)
+                if kind == "output"
+            ]
+            self.assertEqual(
+                output_headers,
+                EXPECTED_ROOT_OUTPUT_HEADERS if relative_path.endswith("/outputs.tf") else [],
+            )
             self.assertEqual(blocks(tokens, "check"), [])
 
     def test_exact_strict_placement_group_contract(self):
@@ -405,6 +414,7 @@ vpc_ipv4_cidr = string
             "infrastructure/tests/firewalls.tftest.hcl",
             "infrastructure/tests/server_pool.tftest.hcl",
             "infrastructure/tests/client_pool.tftest.hcl",
+            "infrastructure/tests/outputs.tftest.hcl",
         ):
             native = self.tokens(relative_path)
             provider = self.single_block(native, "mock_provider", ("linode",))

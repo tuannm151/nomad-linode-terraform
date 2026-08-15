@@ -2,6 +2,7 @@ import unittest
 
 from tests.repository.test_layout import ROOT, active_hcl_tokens
 from tests.repository.test_topology_contract import (
+    EXPECTED_ROOT_OUTPUT_HEADERS,
     _assignment_values,
     _block_entries,
     assignments,
@@ -388,7 +389,16 @@ class ClientPoolContractTest(unittest.TestCase):
         for path in sorted((ROOT / "infrastructure").glob("*.tf")):
             tokens = active_hcl_tokens(path.read_text())
             self.assertEqual(blocks(tokens, "resource"), [], path.name)
-            self.assertEqual(blocks(tokens, "output"), [], path.name)
+            output_headers = [
+                (kind, labels)
+                for kind, labels, _ in _block_entries(tokens)
+                if kind == "output"
+            ]
+            self.assertEqual(
+                output_headers,
+                EXPECTED_ROOT_OUTPUT_HEADERS if path.name == "outputs.tf" else [],
+                path.name,
+            )
             self.assertEqual(blocks(tokens, "check"), [], path.name)
             if path.name != "main.tf":
                 self.assertEqual(blocks(tokens, "data"), [], path.name)
@@ -522,6 +532,7 @@ class ClientPoolContractTest(unittest.TestCase):
             "infrastructure/tests/firewalls.tftest.hcl",
             "infrastructure/tests/server_pool.tftest.hcl",
             "infrastructure/tests/client_pool.tftest.hcl",
+            "infrastructure/tests/outputs.tftest.hcl",
         )
         for relative_path in suites:
             native = self.tokens(relative_path)
