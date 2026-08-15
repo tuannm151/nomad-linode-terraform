@@ -1,0 +1,6 @@
+bucket = "replace-with-versioned-state-bucket"
+key    = "example/terraform.tfstate"
+region = "us-east-1"
+endpoints = {
+  s3 = "https://us-east-1.linodeobjects.com"
+}
