@@ -37,3 +37,6 @@ terraform.rc
 *.env.*
 certs
 terraform.tfvars
+
+# Isolated implementation worktrees
+.worktrees/
