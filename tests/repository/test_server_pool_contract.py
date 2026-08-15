@@ -269,6 +269,7 @@ vpc_ipv4_cidr = string
                 ("module", ("firewalls",)),
                 ("module", ("server_pool",)),
                 ("module", ("client_pools",)),
+                ("module", ("edge",)),
             ],
         )
         pool = self.single_block(main, "module", ("server_pool",))
@@ -390,6 +391,14 @@ vpc_ipv4_cidr = string
             "linode_placement_group": ["{", "id", "=", '"4000"', ",", "is_compliant", "=", "true", ",", "members", "=", "[", "]", "}"],
             "linode_instance": ["{", "id", "=", '"5000"', ",", "private_ip_address", "=", '"192.168.128.10"', "}"],
             "linode_volume": ["{", "id", "=", '"6000"', ",", "io_ready", "=", "true", ",", "encryption", "=", '"enabled"', "}"],
+            "linode_nodebalancer": active_hcl_tokens('''{
+  id       = "7000"
+  hostname = "example-nomad.us-ord.nodebalancer.linode.com"
+  ipv4     = "203.0.113.80"
+  ipv6     = "2001:db8::80"
+}'''),
+            "linode_nodebalancer_config": active_hcl_tokens('{ id = "7100" }'),
+            "linode_nodebalancer_node": active_hcl_tokens('{ id = "7200", status = "UP", vpc_config_id = 7300 }'),
         }
         for relative_path in (
             "infrastructure/tests/validation.tftest.hcl",

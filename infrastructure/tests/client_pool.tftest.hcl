@@ -17,6 +17,23 @@ mock_provider "linode" {
     defaults = { id = "6000", io_ready = true, encryption = "enabled" }
   }
 
+  mock_resource "linode_nodebalancer" {
+    defaults = {
+      id       = "7000"
+      hostname = "example-nomad.us-ord.nodebalancer.linode.com"
+      ipv4     = "203.0.113.80"
+      ipv6     = "2001:db8::80"
+    }
+  }
+
+  mock_resource "linode_nodebalancer_config" {
+    defaults = { id = "7100" }
+  }
+
+  mock_resource "linode_nodebalancer_node" {
+    defaults = { id = "7200", status = "UP", vpc_config_id = 7300 }
+  }
+
   mock_data "linode_region" {
     defaults = {
       status       = "ok"
@@ -43,6 +60,18 @@ override_data {
 
 mock_provider "cloudflare" {
   override_during = plan
+
+  mock_data "cloudflare_ip_ranges" {
+    defaults = {
+      etag       = "edge-test-etag"
+      ipv4_cidrs = ["103.21.244.0/22", "173.245.48.0/20"]
+      ipv6_cidrs = ["2400:cb00::/32", "2606:4700::/32"]
+    }
+  }
+
+  mock_resource "cloudflare_dns_record" {
+    defaults = { id = "dns-record-test", proxiable = true }
+  }
 }
 
 override_resource {

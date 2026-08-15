@@ -31,12 +31,7 @@
     }
   },
   "nodebalancer_backend_mode": "vpc",
-  "dns_records": {
-    "app": {
-      "zone_id": "REPLACE_WITH_CLOUDFLARE_ZONE_ID",
-      "name": "nomad.example.com"
-    }
-  },
+  "dns_records": {},
   "recovery_only": false,
   "linode_api_version": "v4beta"
 }

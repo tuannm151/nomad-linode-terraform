@@ -91,6 +91,7 @@ class FirewallContractTest(unittest.TestCase):
                 ("module", ("firewalls",)),
                 ("module", ("server_pool",)),
                 ("module", ("client_pools",)),
+                ("module", ("edge",)),
             ],
         )
         firewalls = self.single_block(main, "module", ("firewalls",))

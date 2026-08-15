@@ -82,3 +82,19 @@ module "client_pools" {
     if node.pool == each.key
   }
 }
+
+module "edge" {
+  source   = "./modules/edge"
+  for_each = var.recovery_only ? {} : { production = true }
+
+  cluster_name                     = var.cluster_name
+  deployment_name                  = var.deployment_name
+  identity_tags                    = local.identity_tags
+  region                           = var.region
+  client_subnet_id                 = module.fabric.subnets.client.id
+  general_nodes                    = module.client_pools["general"].client_nodes
+  nodebalancer_backend_mode        = var.nodebalancer_backend_mode
+  nodebalancer_backend_source_cidr = local.nodebalancer_backend_source_cidr
+  nodebalancer_vpc_ipv4_cidr       = var.nodebalancer_vpc_ipv4_cidr
+  dns_records                      = var.dns_records
+}

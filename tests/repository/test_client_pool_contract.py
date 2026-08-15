@@ -16,6 +16,7 @@ ROOT_ENTRIES = [
     ("module", ("firewalls",)),
     ("module", ("server_pool",)),
     ("module", ("client_pools",)),
+    ("module", ("edge",)),
 ]
 
 REGION_CONDITION = active_hcl_tokens(
@@ -499,6 +500,14 @@ class ClientPoolContractTest(unittest.TestCase):
             "linode_placement_group": active_hcl_tokens('{ id = "4000", is_compliant = true, members = [] }'),
             "linode_instance": active_hcl_tokens('{ id = "5000", private_ip_address = "192.168.128.10" }'),
             "linode_volume": active_hcl_tokens('{ id = "6000", io_ready = true, encryption = "enabled" }'),
+            "linode_nodebalancer": active_hcl_tokens('''{
+  id       = "7000"
+  hostname = "example-nomad.us-ord.nodebalancer.linode.com"
+  ipv4     = "203.0.113.80"
+  ipv6     = "2001:db8::80"
+}'''),
+            "linode_nodebalancer_config": active_hcl_tokens('{ id = "7100" }'),
+            "linode_nodebalancer_node": active_hcl_tokens('{ id = "7200", status = "UP", vpc_config_id = 7300 }'),
         }
         expected_region = active_hcl_tokens('''{
   status       = "ok"
@@ -523,6 +532,9 @@ class ClientPoolContractTest(unittest.TestCase):
                 ("mock_resource", ("linode_placement_group",)),
                 ("mock_resource", ("linode_instance",)),
                 ("mock_resource", ("linode_volume",)),
+                ("mock_resource", ("linode_nodebalancer",)),
+                ("mock_resource", ("linode_nodebalancer_config",)),
+                ("mock_resource", ("linode_nodebalancer_node",)),
                 ("mock_data", ("linode_region",)),
             ])
             for name, expected in expected_defaults.items():

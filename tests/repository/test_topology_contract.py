@@ -208,7 +208,7 @@ class TopologyContractTest(unittest.TestCase):
         )
         self.assertEqual(len(_block_entries(tokens)), 1)
 
-    def test_root_has_only_the_selected_region_and_four_modules_and_no_resources_checks_or_outputs(self):
+    def test_root_has_only_the_selected_region_and_five_modules_and_no_resources_checks_or_outputs(self):
         infrastructure = ROOT / "infrastructure"
         root_tf_files = sorted(infrastructure.glob("*.tf"))
         self.assertTrue(root_tf_files)
@@ -229,6 +229,7 @@ class TopologyContractTest(unittest.TestCase):
                 ("module", ("firewalls",)),
                 ("module", ("server_pool",)),
                 ("module", ("client_pools",)),
+                ("module", ("edge",)),
             ],
         )
         fabric = self.single_block(main, "module", ("fabric",))
