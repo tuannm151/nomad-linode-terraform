@@ -16,6 +16,29 @@ mock_provider "linode" {
   mock_resource "linode_volume" {
     defaults = { id = "6000", io_ready = true, encryption = "enabled" }
   }
+
+  mock_data "linode_region" {
+    defaults = {
+      status       = "ok"
+      capabilities = ["Placement Group"]
+      placement_group_limits = [{
+        maximum_linodes_per_pg   = 5
+        maximum_pgs_per_customer = 3
+      }]
+    }
+  }
+}
+
+override_data {
+  target = data.linode_region.selected
+  values = {
+    status       = "ok"
+    capabilities = ["Placement Group"]
+    placement_group_limits = [{
+      maximum_linodes_per_pg   = 5
+      maximum_pgs_per_customer = 3
+    }]
+  }
 }
 
 mock_provider "cloudflare" {

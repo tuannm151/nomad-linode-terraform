@@ -263,7 +263,13 @@ vpc_ipv4_cidr = string
         main = self.tokens("infrastructure/main.tf")
         self.assertEqual(
             [(kind, labels) for kind, labels, _ in _block_entries(main)],
-            [("module", ("fabric",)), ("module", ("firewalls",)), ("module", ("server_pool",))],
+            [
+                ("data", ("linode_region", "selected")),
+                ("module", ("fabric",)),
+                ("module", ("firewalls",)),
+                ("module", ("server_pool",)),
+                ("module", ("client_pools",)),
+            ],
         )
         pool = self.single_block(main, "module", ("server_pool",))
         self.assertEqual(
@@ -283,6 +289,7 @@ vpc_ipv4_cidr = string
             tokens = self.tokens(relative_path)
             self.assertEqual(blocks(tokens, "resource"), [])
             self.assertEqual(blocks(tokens, "output"), [])
+            self.assertEqual(blocks(tokens, "check"), [])
 
     def test_exact_strict_placement_group_contract(self):
         tokens = self.module_tokens()
@@ -388,6 +395,7 @@ vpc_ipv4_cidr = string
             "infrastructure/tests/validation.tftest.hcl",
             "infrastructure/tests/firewalls.tftest.hcl",
             "infrastructure/tests/server_pool.tftest.hcl",
+            "infrastructure/tests/client_pool.tftest.hcl",
         ):
             native = self.tokens(relative_path)
             provider = self.single_block(native, "mock_provider", ("linode",))

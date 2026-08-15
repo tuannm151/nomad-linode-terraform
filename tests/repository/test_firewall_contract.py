@@ -10,6 +10,36 @@ from tests.repository.test_topology_contract import (
 )
 
 
+MAX_FIVE_FIREWALL_CONDITION = active_hcl_tokens(
+    '''(
+  module.firewalls.firewall_contract.server == { label = "example-nomad-server-fw", tags = ["nomad-cluster:example-nomad", "nomad-deployment:example-nomad"], inbound_policy = "DROP", outbound_policy = "ACCEPT", inbound = [
+    { label = "management-apis", action = "ACCEPT", protocol = "TCP", ports = "22,4646,8501", ipv4 = ["198.51.100.10/32"] },
+    { label = "vault-apis", action = "ACCEPT", protocol = "TCP", ports = "4646,8501", ipv4 = ["10.91.0.0/16"] },
+    { label = "nomad-peer-jwks", action = "ACCEPT", protocol = "TCP", ports = "4646", ipv4 = ["10.80.10.10/32", "10.80.10.11/32", "10.80.10.12/32"] },
+    { label = "nomad-backup-api-01", action = "ACCEPT", protocol = "TCP", ports = "4646", ipv4 = ["10.81.0.4/32", "10.81.0.5/32", "10.81.0.6/32", "10.81.0.7/32", "10.81.0.8/32"] },
+    { label = "cluster-tcp", action = "ACCEPT", protocol = "TCP", ports = "4647-4648,8300-8302", ipv4 = ["10.80.0.0/15"] },
+    { label = "cluster-udp", action = "ACCEPT", protocol = "UDP", ports = "4648,8301-8302", ipv4 = ["10.80.0.0/15"] },
+  ] } &&
+  module.firewalls.firewall_contract.general == { label = "example-nomad-general-fw", tags = ["nomad-cluster:example-nomad", "nomad-deployment:example-nomad"], inbound_policy = "DROP", outbound_policy = "ACCEPT", inbound = [
+    { label = "management-ssh", action = "ACCEPT", protocol = "TCP", ports = "22", ipv4 = ["198.51.100.10/32"] },
+    { label = "private-tcp", action = "ACCEPT", protocol = "TCP", ports = "8301,20000-32000", ipv4 = ["10.80.0.0/15"] },
+    { label = "private-udp", action = "ACCEPT", protocol = "UDP", ports = "8301,20000-32000", ipv4 = ["10.80.0.0/15"] },
+    { label = "ingress", action = "ACCEPT", protocol = "TCP", ports = "80,443", ipv4 = ["10.81.0.0/30"] },
+  ] } &&
+  module.firewalls.firewall_contract.worker == { label = "example-nomad-worker-fw", tags = ["nomad-cluster:example-nomad", "nomad-deployment:example-nomad"], inbound_policy = "DROP", outbound_policy = "ACCEPT", inbound = [
+    { label = "management-ssh", action = "ACCEPT", protocol = "TCP", ports = "22", ipv4 = ["198.51.100.10/32"] },
+    { label = "private-tcp", action = "ACCEPT", protocol = "TCP", ports = "8301,20000-32000", ipv4 = ["10.80.0.0/15"] },
+    { label = "private-udp", action = "ACCEPT", protocol = "UDP", ports = "8301,20000-32000", ipv4 = ["10.80.0.0/15"] },
+  ] } &&
+  [for rule in module.firewalls.firewall_contract.server.inbound : rule if startswith(rule.label, "nomad-backup-api-")] == [
+    { label = "nomad-backup-api-01", action = "ACCEPT", protocol = "TCP", ports = "4646", ipv4 = ["10.81.0.4/32", "10.81.0.5/32", "10.81.0.6/32", "10.81.0.7/32", "10.81.0.8/32"] },
+  ] &&
+  flatten([for rule in module.firewalls.firewall_contract.server.inbound : rule.ipv4 if startswith(rule.label, "nomad-backup-api-")]) == sort([for index in range(5) : "${cidrhost("10.81.0.0/16", index + 4)}/32"]) &&
+  length(distinct(flatten([for rule in module.firewalls.firewall_contract.server.inbound : rule.ipv4 if startswith(rule.label, "nomad-backup-api-")]))) == 5
+)'''
+)
+
+
 class FirewallContractTest(unittest.TestCase):
     """Static guardrails for the single, normalized firewall contract."""
 
@@ -55,7 +85,13 @@ class FirewallContractTest(unittest.TestCase):
         main = self.tokens("infrastructure/main.tf")
         self.assertEqual(
             [(kind, labels) for kind, labels, _ in _block_entries(main)],
-            [("module", ("fabric",)), ("module", ("firewalls",)), ("module", ("server_pool",))],
+            [
+                ("data", ("linode_region", "selected")),
+                ("module", ("fabric",)),
+                ("module", ("firewalls",)),
+                ("module", ("server_pool",)),
+                ("module", ("client_pools",)),
+            ],
         )
         firewalls = self.single_block(main, "module", ("firewalls",))
         self.assertEqual(
@@ -326,23 +362,44 @@ locals {
                 assignments(firewall), [("defaults", ["{", "id", "=", '"3000"', "}"])]
             )
 
-    def test_native_chunk_fixture_uses_lexically_sorted_expected_slices(self):
+    def test_native_max_five_backup_fixture_has_complete_single_chunk(self):
         tokens = self.tokens("infrastructure/tests/firewalls.tftest.hcl")
-        run = blocks(tokens, "run", ("backup_sources_are_chunked_at_255",))
+        run = blocks(tokens, "run", ("backup_sources_are_complete_at_max_client_pool_size",))
         self.assertEqual(len(run), 1)
+        self.assertEqual(len(blocks(tokens, "run")), 8)
+        self.assertEqual(assignments(run[0]), [("command", ["plan"])])
+        self.assertEqual([(kind, labels) for kind, labels, _ in _block_entries(run[0])], [("variables", ()), ("assert", ())])
+        variables = self.single_block(run[0], "variables")
+        self.assertEqual(assignments(variables), [
+            ("vpc_cidr", ['"10.80.0.0/15"']),
+            ("server_subnet_cidr", ['"10.80.10.0/24"']),
+            ("client_subnet_cidr", ['"10.81.0.0/16"']),
+            ("nodebalancer_vpc_ipv4_cidr", ['"10.81.0.0/30"']),
+            ("client_pools", active_hcl_tokens('{ general = { count = 5, type = "g6-dedicated-4", image = "linode/ubuntu24.04", host_offset = 4 }, worker = { count = 0, type = "g6-dedicated-8", image = "linode/ubuntu24.04", host_offset = 32 } }')),
+        ])
         assertions = blocks(run[0], "assert")
         self.assertEqual(len(assertions), 1)
         condition = _assignment_values(assertions[0], "condition")[0]
-        self.assertGreaterEqual(condition.count("sort"), 3)
-        self.assertGreaterEqual(condition.count("slice"), 2)
-        self.assertTrue(
-            contains_sequence(condition, ("=", "=", "[", "slice", "(", "sort", "(", "[", "for", "index", "in", "range", "(", "256", ")")),
-            "the first backup chunk must equal the first 255 lexical sources",
-        )
-        self.assertTrue(
-            contains_sequence(condition, ("0", ",", "255", ")", ",", "slice", "(", "sort", "(", "[", "for", "index", "in", "range", "(", "256", ")", ":", '"${cidrhost("', "10.81.0.0", "/", "16", '", index + 4)}/32"', "]", ")", ",", "255", ",", "256", ")")),
-            "the final backup chunk must equal the final lexical source",
-        )
+        self.assertEqual(assignments(assertions[0]), [
+            ("condition", MAX_FIVE_FIREWALL_CONDITION),
+            ("error_message", ['"Five general clients must produce one complete lexical backup rule without changing any other role rule."']),
+        ])
+        self.assertTrue(contains_sequence(run[0], ("general", "=", "{", "count", "=", "5")))
+        self.assertEqual(condition.count('"nomad-backup-api-01"'), 2)
+        self.assertNotIn('"nomad-backup-api-02"', condition)
+        self.assertNotIn("slice", condition)
+        self.assertFalse(contains_sequence(condition, ("range", "(", "256", ")")))
+        expected = {
+            '"10.81.0.4/32"',
+            '"10.81.0.5/32"',
+            '"10.81.0.6/32"',
+            '"10.81.0.7/32"',
+            '"10.81.0.8/32"',
+        }
+        self.assertEqual({token for token in condition if token in expected}, expected)
+        for source in expected:
+            self.assertEqual(condition.count(source), 2)
+        self.assertTrue(contains_sequence(condition, ("range", "(", "5", ")")))
 
 
 class FirewallContractMutationTest(unittest.TestCase):
@@ -397,6 +454,25 @@ class FirewallContractMutationTest(unittest.TestCase):
             "test_root_module_boundary_and_fallback_are_exact",
             {"infrastructure/main.tf": []},
         )
+
+    def test_max_five_native_fixture_rejects_wrong_pool_and_rule_evidence(self):
+        path = "infrastructure/tests/firewalls.tftest.hcl"
+        source = self.source_tokens(path)
+        marker = source.index('"backup_sources_are_complete_at_max_client_pool_size"')
+        prefix, fixture = source[:marker], source[marker:]
+        method = "test_native_max_five_backup_fixture_has_complete_single_chunk"
+        mutations = []
+
+        worker = ["worker", "=", "{", "count", "=", "0"]
+        mutations.append([*prefix, *self.replace_sequence(fixture, worker, ["worker", "=", "{", "count", "=", "5"])])
+        first_source = fixture.index('"10.81.0.4/32"')
+        mutations.append([*prefix, *fixture[:first_source], *fixture[first_source + 1:]])
+        mutations.append([*prefix, *fixture[:first_source], fixture[first_source], ",", fixture[first_source], *fixture[first_source + 1:]])
+        mutations.append([*prefix, *fixture[:first_source], '"10.81.0.32/32"', *fixture[first_source + 1:]])
+        mutations.append([*prefix, *self.replace_sequence(fixture, ['"22,4646,8501"'], ['"22"'])])
+
+        for mutated in mutations:
+            self.assert_rejects(method, {path: mutated})
 
     def test_safe_role_output_does_not_mask_an_unsafe_second_firewall_resource(self):
         unsafe = active_hcl_tokens(

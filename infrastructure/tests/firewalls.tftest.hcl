@@ -18,6 +18,29 @@ mock_provider "linode" {
   mock_resource "linode_volume" {
     defaults = { id = "6000", io_ready = true, encryption = "enabled" }
   }
+
+  mock_data "linode_region" {
+    defaults = {
+      status       = "ok"
+      capabilities = ["Placement Group"]
+      placement_group_limits = [{
+        maximum_linodes_per_pg   = 5
+        maximum_pgs_per_customer = 3
+      }]
+    }
+  }
+}
+
+override_data {
+  target = data.linode_region.selected
+  values = {
+    status       = "ok"
+    capabilities = ["Placement Group"]
+    placement_group_limits = [{
+      maximum_linodes_per_pg   = 5
+      maximum_pgs_per_customer = 3
+    }]
+  }
 }
 
 mock_provider "cloudflare" {
@@ -176,24 +199,25 @@ run "normalized_duplicate_sources" {
   }
 }
 
-run "backup_sources_are_chunked_at_255" {
+run "backup_sources_are_complete_at_max_client_pool_size" {
   command = plan
   variables {
     vpc_cidr                   = "10.80.0.0/15"
     server_subnet_cidr         = "10.80.10.0/24"
     client_subnet_cidr         = "10.81.0.0/16"
     nodebalancer_vpc_ipv4_cidr = "10.81.0.0/30"
-    client_pools               = { general = { count = 256, type = "g6-dedicated-4", image = "linode/ubuntu24.04", host_offset = 4 }, worker = { count = 0, type = "g6-dedicated-8", image = "linode/ubuntu24.04", host_offset = 300 } }
+    client_pools               = { general = { count = 5, type = "g6-dedicated-4", image = "linode/ubuntu24.04", host_offset = 4 }, worker = { count = 0, type = "g6-dedicated-8", image = "linode/ubuntu24.04", host_offset = 32 } }
   }
   assert {
     condition = (
-      [for rule in module.firewalls.firewall_contract.server.inbound : rule if !startswith(rule.label, "nomad-backup-api-")] == [
+      module.firewalls.firewall_contract.server == { label = "example-nomad-server-fw", tags = ["nomad-cluster:example-nomad", "nomad-deployment:example-nomad"], inbound_policy = "DROP", outbound_policy = "ACCEPT", inbound = [
         { label = "management-apis", action = "ACCEPT", protocol = "TCP", ports = "22,4646,8501", ipv4 = ["198.51.100.10/32"] },
         { label = "vault-apis", action = "ACCEPT", protocol = "TCP", ports = "4646,8501", ipv4 = ["10.91.0.0/16"] },
         { label = "nomad-peer-jwks", action = "ACCEPT", protocol = "TCP", ports = "4646", ipv4 = ["10.80.10.10/32", "10.80.10.11/32", "10.80.10.12/32"] },
+        { label = "nomad-backup-api-01", action = "ACCEPT", protocol = "TCP", ports = "4646", ipv4 = ["10.81.0.4/32", "10.81.0.5/32", "10.81.0.6/32", "10.81.0.7/32", "10.81.0.8/32"] },
         { label = "cluster-tcp", action = "ACCEPT", protocol = "TCP", ports = "4647-4648,8300-8302", ipv4 = ["10.80.0.0/15"] },
         { label = "cluster-udp", action = "ACCEPT", protocol = "UDP", ports = "4648,8301-8302", ipv4 = ["10.80.0.0/15"] },
-      ] &&
+      ] } &&
       module.firewalls.firewall_contract.general == { label = "example-nomad-general-fw", tags = ["nomad-cluster:example-nomad", "nomad-deployment:example-nomad"], inbound_policy = "DROP", outbound_policy = "ACCEPT", inbound = [
         { label = "management-ssh", action = "ACCEPT", protocol = "TCP", ports = "22", ipv4 = ["198.51.100.10/32"] },
         { label = "private-tcp", action = "ACCEPT", protocol = "TCP", ports = "8301,20000-32000", ipv4 = ["10.80.0.0/15"] },
@@ -205,15 +229,13 @@ run "backup_sources_are_chunked_at_255" {
         { label = "private-tcp", action = "ACCEPT", protocol = "TCP", ports = "8301,20000-32000", ipv4 = ["10.80.0.0/15"] },
         { label = "private-udp", action = "ACCEPT", protocol = "UDP", ports = "8301,20000-32000", ipv4 = ["10.80.0.0/15"] },
       ] } &&
-      [for rule in module.firewalls.firewall_contract.server.inbound : rule.label] == ["management-apis", "vault-apis", "nomad-peer-jwks", "nomad-backup-api-01", "nomad-backup-api-02", "cluster-tcp", "cluster-udp"] &&
-      [for rule in module.firewalls.firewall_contract.server.inbound : rule.ipv4 if startswith(rule.label, "nomad-backup-api-")] == [
-        slice(sort([for index in range(256) : "${cidrhost("10.81.0.0/16", index + 4)}/32"]), 0, 255),
-        slice(sort([for index in range(256) : "${cidrhost("10.81.0.0/16", index + 4)}/32"]), 255, 256),
+      [for rule in module.firewalls.firewall_contract.server.inbound : rule if startswith(rule.label, "nomad-backup-api-")] == [
+        { label = "nomad-backup-api-01", action = "ACCEPT", protocol = "TCP", ports = "4646", ipv4 = ["10.81.0.4/32", "10.81.0.5/32", "10.81.0.6/32", "10.81.0.7/32", "10.81.0.8/32"] },
       ] &&
-      flatten([for rule in module.firewalls.firewall_contract.server.inbound : rule.ipv4 if startswith(rule.label, "nomad-backup-api-")]) == sort([for index in range(256) : "${cidrhost("10.81.0.0/16", index + 4)}/32"]) &&
-      length(distinct(flatten([for rule in module.firewalls.firewall_contract.server.inbound : rule.ipv4 if startswith(rule.label, "nomad-backup-api-")]))) == 256
+      flatten([for rule in module.firewalls.firewall_contract.server.inbound : rule.ipv4 if startswith(rule.label, "nomad-backup-api-")]) == sort([for index in range(5) : "${cidrhost("10.81.0.0/16", index + 4)}/32"]) &&
+      length(distinct(flatten([for rule in module.firewalls.firewall_contract.server.inbound : rule.ipv4 if startswith(rule.label, "nomad-backup-api-")]))) == 5
     )
-    error_message = "256 general clients must produce exact lexical 255/1 backup chunks without changing any other role rule."
+    error_message = "Five general clients must produce one complete lexical backup rule without changing any other role rule."
   }
 }
 

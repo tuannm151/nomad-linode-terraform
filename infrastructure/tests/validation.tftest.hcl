@@ -18,6 +18,29 @@ mock_provider "linode" {
   mock_resource "linode_volume" {
     defaults = { id = "6000", io_ready = true, encryption = "enabled" }
   }
+
+  mock_data "linode_region" {
+    defaults = {
+      status       = "ok"
+      capabilities = ["Placement Group"]
+      placement_group_limits = [{
+        maximum_linodes_per_pg   = 5
+        maximum_pgs_per_customer = 3
+      }]
+    }
+  }
+}
+
+override_data {
+  target = data.linode_region.selected
+  values = {
+    status       = "ok"
+    capabilities = ["Placement Group"]
+    placement_group_limits = [{
+      maximum_linodes_per_pg   = 5
+      maximum_pgs_per_customer = 3
+    }]
+  }
 }
 
 mock_provider "cloudflare" {
@@ -449,26 +472,22 @@ run "negative_client_count_fails" {
   expect_failures = [var.client_pools]
 }
 
-run "client_count_over_range_limit_fails" {
+run "client_count_over_placement_group_limit_fails" {
   command = plan
 
   variables {
-    vpc_cidr                   = "10.0.0.0/8"
-    server_subnet_cidr         = "10.0.0.0/16"
-    client_subnet_cidr         = "10.1.0.0/16"
-    nodebalancer_vpc_ipv4_cidr = "10.1.0.0/30"
     client_pools = {
       general = {
-        count       = 1025
+        count       = 6
         type        = "g6-dedicated-4"
         image       = "linode/ubuntu24.04"
-        host_offset = 4
+        host_offset = 6
       }
       worker = {
         count       = 0
         type        = "g6-dedicated-8"
         image       = "linode/ubuntu24.04"
-        host_offset = 2048
+        host_offset = 32
       }
     }
   }

@@ -353,7 +353,7 @@ variable "client_pools" {
         pool.count != null &&
         floor(pool.count) == pool.count &&
         pool.count >= 0 &&
-        pool.count <= 1024 &&
+        pool.count <= 5 &&
         pool.type != null &&
         pool.image != null &&
         pool.image == "linode/ubuntu24.04" &&
@@ -365,7 +365,7 @@ variable "client_pools" {
       var.client_pools["worker"].type == "g6-dedicated-8",
       false
     )
-    error_message = "client_pools must contain exactly valid general and worker pools with the required shapes, images, types, counts, and offsets."
+    error_message = "client_pools must contain exactly valid general and worker pools with the required shapes, images, counts of at most five, and offsets."
   }
 
   validation {
@@ -377,7 +377,7 @@ variable "client_pools" {
           pool.count != null &&
           floor(pool.count) == pool.count &&
           pool.count >= 0 &&
-          pool.count <= 1024 &&
+          pool.count <= 5 &&
           pool.type != null &&
           pool.image != null &&
           pool.image == "linode/ubuntu24.04" &&
@@ -409,7 +409,7 @@ variable "client_pools" {
           pool.count != null &&
           floor(pool.count) == pool.count &&
           pool.count >= 0 &&
-          pool.count <= 1024 &&
+          pool.count <= 5 &&
           pool.type != null &&
           pool.image != null &&
           pool.image == "linode/ubuntu24.04" &&
@@ -450,7 +450,7 @@ variable "client_pools" {
           pool.count != null &&
           floor(pool.count) == pool.count &&
           pool.count >= 0 &&
-          pool.count <= 1024 &&
+          pool.count <= 5 &&
           pool.type != null &&
           pool.image != null &&
           pool.image == "linode/ubuntu24.04" &&

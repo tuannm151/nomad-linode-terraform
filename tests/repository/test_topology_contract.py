@@ -208,7 +208,7 @@ class TopologyContractTest(unittest.TestCase):
         )
         self.assertEqual(len(_block_entries(tokens)), 1)
 
-    def test_root_has_only_the_fabric_firewalls_and_server_pool_modules_and_no_resources_or_outputs(self):
+    def test_root_has_only_the_selected_region_and_four_modules_and_no_resources_checks_or_outputs(self):
         infrastructure = ROOT / "infrastructure"
         root_tf_files = sorted(infrastructure.glob("*.tf"))
         self.assertTrue(root_tf_files)
@@ -217,10 +217,20 @@ class TopologyContractTest(unittest.TestCase):
                 tokens = active_hcl_tokens(path.read_text())
                 self.assertEqual(blocks(tokens, "resource"), [])
                 self.assertEqual(blocks(tokens, "output"), [])
+                self.assertEqual(blocks(tokens, "check"), [])
 
         main = self.tokens("infrastructure/main.tf")
         entries = _block_entries(main)
-        self.assertEqual([(kind, labels) for kind, labels, _ in entries], [("module", ("fabric",)), ("module", ("firewalls",)), ("module", ("server_pool",))])
+        self.assertEqual(
+            [(kind, labels) for kind, labels, _ in entries],
+            [
+                ("data", ("linode_region", "selected")),
+                ("module", ("fabric",)),
+                ("module", ("firewalls",)),
+                ("module", ("server_pool",)),
+                ("module", ("client_pools",)),
+            ],
+        )
         fabric = self.single_block(main, "module", ("fabric",))
         self.assertEqual(
             assignments(fabric),
@@ -513,7 +523,7 @@ merge([
         self.assertFalse(contains_sequence(client_pools, ("var", ".", "server_pool")))
         self.assertTrue(
             contains_sequence(
-                client_pools, ("pool", ".", "count", "<", "=", "1024")
+                client_pools, ("pool", ".", "count", "<", "=", "5")
             )
         )
         recovery_only = self.single_block(tokens, "variable", ("recovery_only",))
