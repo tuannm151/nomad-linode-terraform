@@ -1,0 +1,52 @@
+name: infrastructure
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: infrastructure-${{ github.event.pull_request.head.sha || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  infrastructure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Verify exact event head
+        shell: bash
+        run: |
+          set -eu
+          expected='${{ github.event.pull_request.head.sha || github.sha }}'
+          test "$(/usr/bin/git rev-parse HEAD)" = "$expected"
+      - id: python
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: "3.12.13"
+          cache: ""
+      - name: Verify Python and install pinned tools
+        shell: bash
+        run: |
+          set -eu
+          case '${{ steps.python.outputs.python-path }}' in /*) ;; *) exit 70;; esac
+          test "$('${{ steps.python.outputs.python-path }}' --version 2>&1)" = 'Python 3.12.13'
+          private_home="$RUNNER_TEMP/task8-home"
+          /usr/bin/mkdir -m 700 "$private_home"
+          /usr/bin/env -i HOME="$private_home" PATH=/usr/bin:/bin LC_ALL=C LANG=C TZ=UTC TASK8_PYTHON_BIN='${{ steps.python.outputs.python-path }}' /bin/sh scripts/install-tools.sh "$RUNNER_TEMP/task8-bin"
+          echo "$RUNNER_TEMP/task8-bin" >> "$GITHUB_PATH"
+      - name: Static gate
+        shell: bash
+        run: |
+          /usr/bin/env -i HOME="$RUNNER_TEMP/task8-home" PATH=/usr/bin:/bin LC_ALL=C LANG=C TZ=UTC TASK8_TOOL_DIR="$RUNNER_TEMP/task8-bin" TASK8_PYTHON_BIN='${{ steps.python.outputs.python-path }}' /usr/bin/make infrastructure-static
+      - name: Provider gate
+        shell: bash
+        run: |
+          /usr/bin/env -i HOME="$RUNNER_TEMP/task8-home" PATH=/usr/bin:/bin LC_ALL=C LANG=C TZ=UTC TASK8_TOOL_DIR="$RUNNER_TEMP/task8-bin" TASK8_PYTHON_BIN='${{ steps.python.outputs.python-path }}' /usr/bin/make infrastructure-ci

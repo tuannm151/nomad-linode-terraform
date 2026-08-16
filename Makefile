@@ -1,24 +1,18 @@
-consul_ca_cert = certs/consul_ca.pem
-consul_cli_key = certs/consul_cli.key
-consul_cli_cert = certs/consul_cli.crt
+.PHONY: infrastructure-static infrastructure-ci infrastructure-plan infrastructure-apply infrastructure-verify-publication
 
-nomad_ca_cert = certs/nomad_ca.pem
-nomad_cli_key = certs/nomad_cli.key
-nomad_cli_cert = certs/nomad_cli.crt
+infrastructure-static:
+	@/bin/sh scripts/ci-gate.sh static
 
-server_address_string = $(shell terraform output -json load_balancer_ip)
-output-tls:
-	@echo "Generating TLS certificates..."
-	mkdir -p certs
-	terraform output -raw consul_ca_cert > $(consul_ca_cert)
-	terraform output -raw consul_cli_key > $(consul_cli_key)
-	terraform output -raw consul_cli_cert > $(consul_cli_cert)
+infrastructure-ci:
+	@/bin/sh scripts/ci-gate.sh provider
 
-	terraform output -raw nomad_ca_cert > $(nomad_ca_cert)
-	terraform output -raw nomad_cli_key > $(nomad_cli_key)
-	terraform output -raw nomad_cli_cert > $(nomad_cli_cert)
+infrastructure-plan:
+	@case "$(INTENT)" in bootstrap|outputs-only|dns-publish|edge-replace) ;; *) echo 'INTENT must be bootstrap, outputs-only, dns-publish, or edge-replace' >&2; exit 64;; esac
+	@/bin/sh scripts/plan-reviewed.sh "$(INTENT)"
 
-start-proxy:
-	SERVER_ADDRS=$(server_address_string) docker compose -f tls-proxy/docker-compose.yml up -d  --force-recreate
-stop-proxy:
-	docker compose -f tls-proxy/docker-compose.yml down
+infrastructure-apply:
+	@case "$(INTENT)" in bootstrap|outputs-only|dns-publish|edge-replace) ;; *) echo 'INTENT must be bootstrap, outputs-only, dns-publish, or edge-replace' >&2; exit 64;; esac
+	@/bin/sh scripts/apply-reviewed.sh "$(INTENT)"
+
+infrastructure-verify-publication:
+	@/bin/sh scripts/apply-reviewed.sh verify-publication
