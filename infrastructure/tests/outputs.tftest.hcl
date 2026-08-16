@@ -245,15 +245,33 @@ run "root_outputs_vpc_contract" {
   assert {
     condition = (
       output.ansible_inventory.all.children.nomad_servers.hosts == {
-        server-1 = { ansible_host = "10.82.10.10", linode_id = 5001, linode_label = "example-nomad-server-1", instance_key = "server-1", nomad_role = "server", nomad_pool = "server", data_volume = { id = 6001, label = "example-nomad-server-1-data", size = 50, encryption = "enabled", attached_instance_id = 5001 } }
-        server-2 = { ansible_host = "10.82.10.11", linode_id = 5002, linode_label = "example-nomad-server-2", instance_key = "server-2", nomad_role = "server", nomad_pool = "server", data_volume = { id = 6002, label = "example-nomad-server-2-data", size = 50, encryption = "enabled", attached_instance_id = 5002 } }
-        server-3 = { ansible_host = "10.82.10.12", linode_id = 5003, linode_label = "example-nomad-server-3", instance_key = "server-3", nomad_role = "server", nomad_pool = "server", data_volume = { id = 6003, label = "example-nomad-server-3-data", size = 50, encryption = "enabled", attached_instance_id = 5003 } }
+        server-1 = { ansible_host = "10.82.10.10", node_private_ip = "10.82.10.10", linode_id = 5001, linode_label = "example-nomad-server-1", instance_key = "server-1", nomad_role = "server", nomad_pool = "server", data_volume = { id = 6001, label = "example-nomad-server-1-data", size = 50, encryption = "enabled", attached_instance_id = 5001 } }
+        server-2 = { ansible_host = "10.82.10.11", node_private_ip = "10.82.10.11", linode_id = 5002, linode_label = "example-nomad-server-2", instance_key = "server-2", nomad_role = "server", nomad_pool = "server", data_volume = { id = 6002, label = "example-nomad-server-2-data", size = 50, encryption = "enabled", attached_instance_id = 5002 } }
+        server-3 = { ansible_host = "10.82.10.12", node_private_ip = "10.82.10.12", linode_id = 5003, linode_label = "example-nomad-server-3", instance_key = "server-3", nomad_role = "server", nomad_pool = "server", data_volume = { id = 6003, label = "example-nomad-server-3-data", size = 50, encryption = "enabled", attached_instance_id = 5003 } }
       } &&
       output.ansible_inventory.all.children.nomad_clients.children.general.hosts == {
-        general-1 = { ansible_host = "10.82.120.70", linode_id = 5101, linode_label = "example-nomad-general-1", instance_key = "general-1", nomad_role = "client", nomad_pool = "general", ingress_bind_ip = "10.82.120.70" }
-        general-2 = { ansible_host = "10.82.120.71", linode_id = 5102, linode_label = "example-nomad-general-2", instance_key = "general-2", nomad_role = "client", nomad_pool = "general", ingress_bind_ip = "10.82.120.71" }
+        general-1 = { ansible_host = "10.82.120.70", node_private_ip = "10.82.120.70", linode_id = 5101, linode_label = "example-nomad-general-1", instance_key = "general-1", nomad_role = "client", nomad_pool = "general", ingress_bind_ip = "10.82.120.70" }
+        general-2 = { ansible_host = "10.82.120.71", node_private_ip = "10.82.120.71", linode_id = 5102, linode_label = "example-nomad-general-2", instance_key = "general-2", nomad_role = "client", nomad_pool = "general", ingress_bind_ip = "10.82.120.71" }
       } &&
-      output.ansible_inventory.all.children.nomad_clients.children.worker.hosts == tomap({})
+      output.ansible_inventory.all.children.nomad_clients.children.worker.hosts == tomap({}) &&
+      output.ansible_inventory.all.vars == {
+        cluster_name                     = "example-nomad"
+        deployment_name                  = "example-nomad"
+        region                           = "us-ord"
+        recovery_only                    = false
+        vpc_cidr                         = "10.82.0.0/16"
+        server_subnet_cidr               = "10.82.10.0/24"
+        client_subnet_cidr               = "10.82.120.64/26"
+        management_ipv4_cidrs            = tolist(["198.51.100.10/32"])
+        vault_ipv4_cidrs                 = tolist(["10.91.0.0/16"])
+        nodebalancer_backend_mode        = "vpc"
+        nodebalancer_backend_source_cidr = "10.82.120.64/30"
+        nodebalancer_vpc_ipv4_cidr       = "10.82.120.64/30"
+        cloudflare_ipv4_cidrs            = tolist(["103.21.244.0/22", "173.245.48.0/20"])
+        cloudflare_ipv6_cidrs            = tolist(["2400:cb00::/32", "2606:4700::/32"])
+      } &&
+      output.ansible_inventory.all.vars.cloudflare_ipv4_cidrs == output.cluster.edge.cloudflare_trust.ipv4_cidrs &&
+      output.ansible_inventory.all.vars.cloudflare_ipv6_cidrs == output.cluster.edge.cloudflare_trust.ipv6_cidrs
     )
     error_message = "The production inventory must use stable aliases, private VPC Ansible addresses, server volumes, general ingress binds, and an empty worker group."
   }
@@ -287,10 +305,28 @@ run "root_outputs_vpc_worker_contract" {
   assert {
     condition = (
       output.ansible_inventory.all.children.nomad_clients.children.worker.hosts == {
-        worker-1 = { ansible_host = "10.82.120.96", linode_id = 5201, linode_label = "example-nomad-worker-1", instance_key = "worker-1", nomad_role = "client", nomad_pool = "worker" }
+        worker-1 = { ansible_host = "10.82.120.96", node_private_ip = "10.82.120.96", linode_id = 5201, linode_label = "example-nomad-worker-1", instance_key = "worker-1", nomad_role = "client", nomad_pool = "worker" }
       } &&
       output.ansible_inventory.all.children.nomad_clients.children.general.hosts["general-1"].ingress_bind_ip == "10.82.120.70" &&
-      output.ansible_inventory.all.children.nomad_clients.children.general.hosts["general-2"].ingress_bind_ip == "10.82.120.71"
+      output.ansible_inventory.all.children.nomad_clients.children.general.hosts["general-2"].ingress_bind_ip == "10.82.120.71" &&
+      output.ansible_inventory.all.vars == {
+        cluster_name                     = "example-nomad"
+        deployment_name                  = "example-nomad"
+        region                           = "us-ord"
+        recovery_only                    = false
+        vpc_cidr                         = "10.82.0.0/16"
+        server_subnet_cidr               = "10.82.10.0/24"
+        client_subnet_cidr               = "10.82.120.64/26"
+        management_ipv4_cidrs            = tolist(["198.51.100.10/32"])
+        vault_ipv4_cidrs                 = tolist(["10.91.0.0/16"])
+        nodebalancer_backend_mode        = "vpc"
+        nodebalancer_backend_source_cidr = "10.82.120.64/30"
+        nodebalancer_vpc_ipv4_cidr       = "10.82.120.64/30"
+        cloudflare_ipv4_cidrs            = tolist(["103.21.244.0/22", "173.245.48.0/20"])
+        cloudflare_ipv6_cidrs            = tolist(["2400:cb00::/32", "2606:4700::/32"])
+      } &&
+      output.ansible_inventory.all.vars.cloudflare_ipv4_cidrs == output.cluster.edge.cloudflare_trust.ipv4_cidrs &&
+      output.ansible_inventory.all.vars.cloudflare_ipv6_cidrs == output.cluster.edge.cloudflare_trust.ipv6_cidrs
     )
     error_message = "The worker inventory must use its stable key and VPC address while general ingress remains VPC-backed."
   }
@@ -314,7 +350,27 @@ run "root_outputs_private_ipv4_contract" {
       output.ansible_inventory.all.children.nomad_clients.children.general.hosts["general-1"].ingress_bind_ip == "192.168.128.21" &&
       output.ansible_inventory.all.children.nomad_clients.children.general.hosts["general-2"].ansible_host == "10.82.120.71" &&
       output.ansible_inventory.all.children.nomad_clients.children.general.hosts["general-2"].ingress_bind_ip == "192.168.128.22" &&
-      length(output.ansible_inventory.all.children.nomad_clients.children.worker.hosts) == 0
+      length(output.ansible_inventory.all.children.nomad_clients.children.worker.hosts) == 0 &&
+      output.ansible_inventory.all.vars == {
+        cluster_name                     = "example-nomad"
+        deployment_name                  = "example-nomad"
+        region                           = "us-ord"
+        recovery_only                    = false
+        vpc_cidr                         = "10.82.0.0/16"
+        server_subnet_cidr               = "10.82.10.0/24"
+        client_subnet_cidr               = "10.82.120.64/26"
+        management_ipv4_cidrs            = tolist(["198.51.100.10/32"])
+        vault_ipv4_cidrs                 = tolist(["10.91.0.0/16"])
+        nodebalancer_backend_mode        = "private_ipv4"
+        nodebalancer_backend_source_cidr = "192.168.255.0/24"
+        nodebalancer_vpc_ipv4_cidr       = null
+        cloudflare_ipv4_cidrs            = tolist(["103.21.244.0/22", "173.245.48.0/20"])
+        cloudflare_ipv6_cidrs            = tolist(["2400:cb00::/32", "2606:4700::/32"])
+      } &&
+      output.ansible_inventory.all.vars.cloudflare_ipv4_cidrs == output.cluster.edge.cloudflare_trust.ipv4_cidrs &&
+      output.ansible_inventory.all.vars.cloudflare_ipv6_cidrs == output.cluster.edge.cloudflare_trust.ipv6_cidrs &&
+      output.ansible_inventory.all.children.nomad_clients.children.general.hosts["general-1"].node_private_ip == "10.82.120.70" &&
+      output.ansible_inventory.all.children.nomad_clients.children.general.hosts["general-2"].node_private_ip == "10.82.120.71"
     )
     error_message = "Private fallback must affect only general ingress binding while Ansible stays on fixed VPC addresses and worker stays empty."
   }
@@ -358,7 +414,25 @@ run "root_outputs_recovery_contract" {
       output.cluster.edge.cloudflare_trust.ipv4_cidrs == tolist([]) &&
       output.cluster.edge.cloudflare_trust.ipv6_cidrs == tolist([]) &&
       output.cluster.edge.listener_endpoints == tomap({}) &&
-      output.cluster.edge.backend_endpoints == tomap({})
+      output.cluster.edge.backend_endpoints == tomap({}) &&
+      output.ansible_inventory.all.vars == {
+        cluster_name                     = "example-nomad"
+        deployment_name                  = "example-recovery"
+        region                           = "us-ord"
+        recovery_only                    = true
+        vpc_cidr                         = "10.83.0.0/16"
+        server_subnet_cidr               = "10.83.10.0/24"
+        client_subnet_cidr               = "10.83.120.64/26"
+        management_ipv4_cidrs            = tolist(["198.51.100.10/32"])
+        vault_ipv4_cidrs                 = tolist(["10.91.0.0/16"])
+        nodebalancer_backend_mode        = "vpc"
+        nodebalancer_backend_source_cidr = "10.83.120.64/30"
+        nodebalancer_vpc_ipv4_cidr       = "10.83.120.64/30"
+        cloudflare_ipv4_cidrs            = tolist([])
+        cloudflare_ipv6_cidrs            = tolist([])
+      } &&
+      output.ansible_inventory.all.vars.cloudflare_ipv4_cidrs == output.cluster.edge.cloudflare_trust.ipv4_cidrs &&
+      output.ansible_inventory.all.vars.cloudflare_ipv6_cidrs == output.cluster.edge.cloudflare_trust.ipv6_cidrs
     )
     error_message = "Recovery must retain split identities and typed empty edge trust, listener, and backend handoffs."
   }
@@ -379,7 +453,10 @@ run "root_outputs_recovery_contract" {
       output.ansible_inventory.all.children.nomad_servers.hosts["server-3"].ansible_host == "10.83.10.12" &&
       alltrue([for key in ["server-1", "server-2", "server-3"] : output.ansible_inventory.all.children.nomad_servers.hosts[key].data_volume == output.nodes[key].volume]) &&
       output.ansible_inventory.all.children.nomad_clients.children.general.hosts == tomap({}) &&
-      output.ansible_inventory.all.children.nomad_clients.children.worker.hosts == tomap({})
+      output.ansible_inventory.all.children.nomad_clients.children.worker.hosts == tomap({}) &&
+      output.ansible_inventory.all.children.nomad_servers.hosts["server-1"].node_private_ip == "10.83.10.10" &&
+      output.ansible_inventory.all.children.nomad_servers.hosts["server-2"].node_private_ip == "10.83.10.11" &&
+      output.ansible_inventory.all.children.nomad_servers.hosts["server-3"].node_private_ip == "10.83.10.12"
     )
     error_message = "Recovery must expose exactly three volume-backed servers and both empty client inventory groups over VPC addresses."
   }

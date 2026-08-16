@@ -78,17 +78,41 @@ output "placement_group_ids" {
 output "ansible_inventory" {
   value = {
     all = {
+      vars = {
+        cluster_name                     = var.cluster_name
+        deployment_name                  = var.deployment_name
+        region                           = var.region
+        recovery_only                    = var.recovery_only
+        vpc_cidr                         = var.vpc_cidr
+        server_subnet_cidr               = var.server_subnet_cidr
+        client_subnet_cidr               = var.client_subnet_cidr
+        management_ipv4_cidrs            = var.management_ipv4_cidrs
+        vault_ipv4_cidrs                 = var.vault_ipv4_cidrs
+        nodebalancer_backend_mode        = var.nodebalancer_backend_mode
+        nodebalancer_backend_source_cidr = local.nodebalancer_backend_source_cidr
+        nodebalancer_vpc_ipv4_cidr       = var.nodebalancer_vpc_ipv4_cidr
+
+        cloudflare_ipv4_cidrs = coalesce(
+          try(one(values(module.edge)).cloudflare_trust.ipv4_cidrs, null),
+          tolist([]),
+        )
+        cloudflare_ipv6_cidrs = coalesce(
+          try(one(values(module.edge)).cloudflare_trust.ipv6_cidrs, null),
+          tolist([]),
+        )
+      }
       children = {
         nomad_servers = {
           hosts = {
             for key, node in module.server_pool.server_nodes : key => {
-              ansible_host = node.vpc_ipv4
-              linode_id    = node.id
-              linode_label = node.label
-              instance_key = node.instance_key
-              nomad_role   = node.role
-              nomad_pool   = node.pool
-              data_volume  = node.volume
+              ansible_host    = node.vpc_ipv4
+              node_private_ip = node.vpc_ipv4
+              linode_id       = node.id
+              linode_label    = node.label
+              instance_key    = node.instance_key
+              nomad_role      = node.role
+              nomad_pool      = node.pool
+              data_volume     = node.volume
             }
           }
         }
@@ -98,6 +122,7 @@ output "ansible_inventory" {
               hosts = {
                 for key, node in module.client_pools["general"].client_nodes : key => {
                   ansible_host    = node.vpc_ipv4
+                  node_private_ip = node.vpc_ipv4
                   linode_id       = node.id
                   linode_label    = node.label
                   instance_key    = node.instance_key
@@ -110,12 +135,13 @@ output "ansible_inventory" {
             worker = {
               hosts = {
                 for key, node in module.client_pools["worker"].client_nodes : key => {
-                  ansible_host = node.vpc_ipv4
-                  linode_id    = node.id
-                  linode_label = node.label
-                  instance_key = node.instance_key
-                  nomad_role   = node.role
-                  nomad_pool   = node.pool
+                  ansible_host    = node.vpc_ipv4
+                  node_private_ip = node.vpc_ipv4
+                  linode_id       = node.id
+                  linode_label    = node.label
+                  instance_key    = node.instance_key
+                  nomad_role      = node.role
+                  nomad_pool      = node.pool
                 }
               }
             }

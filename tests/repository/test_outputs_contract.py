@@ -96,17 +96,41 @@ output "placement_group_ids" {
 output "ansible_inventory" {
   value = {
     all = {
+      vars = {
+        cluster_name                     = var.cluster_name
+        deployment_name                  = var.deployment_name
+        region                           = var.region
+        recovery_only                    = var.recovery_only
+        vpc_cidr                         = var.vpc_cidr
+        server_subnet_cidr               = var.server_subnet_cidr
+        client_subnet_cidr               = var.client_subnet_cidr
+        management_ipv4_cidrs            = var.management_ipv4_cidrs
+        vault_ipv4_cidrs                 = var.vault_ipv4_cidrs
+        nodebalancer_backend_mode        = var.nodebalancer_backend_mode
+        nodebalancer_backend_source_cidr = local.nodebalancer_backend_source_cidr
+        nodebalancer_vpc_ipv4_cidr       = var.nodebalancer_vpc_ipv4_cidr
+
+        cloudflare_ipv4_cidrs = coalesce(
+          try(one(values(module.edge)).cloudflare_trust.ipv4_cidrs, null),
+          tolist([]),
+        )
+        cloudflare_ipv6_cidrs = coalesce(
+          try(one(values(module.edge)).cloudflare_trust.ipv6_cidrs, null),
+          tolist([]),
+        )
+      }
       children = {
         nomad_servers = {
           hosts = {
             for key, node in module.server_pool.server_nodes : key => {
-              ansible_host = node.vpc_ipv4
-              linode_id    = node.id
-              linode_label = node.label
-              instance_key = node.instance_key
-              nomad_role   = node.role
-              nomad_pool   = node.pool
-              data_volume  = node.volume
+              ansible_host    = node.vpc_ipv4
+              node_private_ip = node.vpc_ipv4
+              linode_id       = node.id
+              linode_label    = node.label
+              instance_key    = node.instance_key
+              nomad_role      = node.role
+              nomad_pool      = node.pool
+              data_volume     = node.volume
             }
           }
         }
@@ -116,6 +140,7 @@ output "ansible_inventory" {
               hosts = {
                 for key, node in module.client_pools["general"].client_nodes : key => {
                   ansible_host    = node.vpc_ipv4
+                  node_private_ip = node.vpc_ipv4
                   linode_id       = node.id
                   linode_label    = node.label
                   instance_key    = node.instance_key
@@ -128,12 +153,13 @@ output "ansible_inventory" {
             worker = {
               hosts = {
                 for key, node in module.client_pools["worker"].client_nodes : key => {
-                  ansible_host = node.vpc_ipv4
-                  linode_id    = node.id
-                  linode_label = node.label
-                  instance_key = node.instance_key
-                  nomad_role   = node.role
-                  nomad_pool   = node.pool
+                  ansible_host    = node.vpc_ipv4
+                  node_private_ip = node.vpc_ipv4
+                  linode_id       = node.id
+                  linode_label    = node.label
+                  instance_key    = node.instance_key
+                  nomad_role      = node.role
+                  nomad_pool      = node.pool
                 }
               }
             }
@@ -408,8 +434,30 @@ class RootOutputContractTest(unittest.TestCase):
         for name in ("nomad_servers", "nomad_clients", "general", "worker"):
             self.assertIn(name, body)
         self.assertEqual(body.count("ansible_host"), 3)
+        self.assertEqual(body.count("node_private_ip"), 3)
         self.assertEqual(body.count("data_volume"), 1)
         self.assertEqual(body.count("ingress_bind_ip"), 1)
+        inventory_sources = (
+            "cluster_name = var.cluster_name",
+            "deployment_name = var.deployment_name",
+            "region = var.region",
+            "recovery_only = var.recovery_only",
+            "vpc_cidr = var.vpc_cidr",
+            "server_subnet_cidr = var.server_subnet_cidr",
+            "client_subnet_cidr = var.client_subnet_cidr",
+            "management_ipv4_cidrs = var.management_ipv4_cidrs",
+            "vault_ipv4_cidrs = var.vault_ipv4_cidrs",
+            "nodebalancer_backend_mode = var.nodebalancer_backend_mode",
+            "nodebalancer_backend_source_cidr = local.nodebalancer_backend_source_cidr",
+            "nodebalancer_vpc_ipv4_cidr = var.nodebalancer_vpc_ipv4_cidr",
+            "try(one(values(module.edge)).cloudflare_trust.ipv4_cidrs, null)",
+            "try(one(values(module.edge)).cloudflare_trust.ipv6_cidrs, null)",
+            "node_private_ip = node.vpc_ipv4",
+        )
+        for expression in inventory_sources:
+            self.assertTrue(
+                contains_sequence(body, active_hcl_tokens(expression)), expression
+            )
         forbidden = {
             "public_ipv4",
             "token",
@@ -418,6 +466,10 @@ class RootOutputContractTest(unittest.TestCase):
             "private_key",
             "certificate",
             "authorized_keys",
+            "linode_api_version",
+            "user_data",
+            "provider_credentials",
+            "backend_credentials",
             "local_file",
             "local_sensitive_file",
         }
@@ -546,6 +598,29 @@ class RootOutputContractTest(unittest.TestCase):
                     'output.firewall_ids == { server = 3001, general = 3002, worker = 3003, edge = 3000 }',
                     'output.placement_group_ids == { server = 4001, general = 4101, worker = 4102 }',
                     'output.ansible_inventory.all.children.nomad_clients.children.worker.hosts == tomap({})',
+                    '''output.ansible_inventory.all.vars == {
+  cluster_name                     = "example-nomad"
+  deployment_name                  = "example-nomad"
+  region                           = "us-ord"
+  recovery_only                    = false
+  vpc_cidr                         = "10.82.0.0/16"
+  server_subnet_cidr               = "10.82.10.0/24"
+  client_subnet_cidr               = "10.82.120.64/26"
+  management_ipv4_cidrs            = tolist(["198.51.100.10/32"])
+  vault_ipv4_cidrs                 = tolist(["10.91.0.0/16"])
+  nodebalancer_backend_mode        = "vpc"
+  nodebalancer_backend_source_cidr = "10.82.120.64/30"
+  nodebalancer_vpc_ipv4_cidr       = "10.82.120.64/30"
+  cloudflare_ipv4_cidrs            = tolist(["103.21.244.0/22", "173.245.48.0/20"])
+  cloudflare_ipv6_cidrs            = tolist(["2400:cb00::/32", "2606:4700::/32"])
+}''',
+                    "output.ansible_inventory.all.vars.cloudflare_ipv4_cidrs == output.cluster.edge.cloudflare_trust.ipv4_cidrs",
+                    "output.ansible_inventory.all.vars.cloudflare_ipv6_cidrs == output.cluster.edge.cloudflare_trust.ipv6_cidrs",
+                    'server-1 = { ansible_host = "10.82.10.10", node_private_ip = "10.82.10.10", linode_id = 5001',
+                    'server-2 = { ansible_host = "10.82.10.11", node_private_ip = "10.82.10.11", linode_id = 5002',
+                    'server-3 = { ansible_host = "10.82.10.12", node_private_ip = "10.82.10.12", linode_id = 5003',
+                    'general-1 = { ansible_host = "10.82.120.70", node_private_ip = "10.82.120.70", linode_id = 5101',
+                    'general-2 = { ansible_host = "10.82.120.71", node_private_ip = "10.82.120.71", linode_id = 5102',
                 ),
             },
             "root_outputs_vpc_worker_contract": {
@@ -562,7 +637,25 @@ class RootOutputContractTest(unittest.TestCase):
                     '!can(output.nodes["worker-1"].ingress_bind_ip)',
                     'output.placement_group_ids.general == 4101',
                     'output.placement_group_ids.worker == 4102',
-                    'worker-1 = { ansible_host = "10.82.120.96", linode_id = 5201',
+                    'worker-1 = { ansible_host = "10.82.120.96", node_private_ip = "10.82.120.96", linode_id = 5201',
+                    '''output.ansible_inventory.all.vars == {
+  cluster_name                     = "example-nomad"
+  deployment_name                  = "example-nomad"
+  region                           = "us-ord"
+  recovery_only                    = false
+  vpc_cidr                         = "10.82.0.0/16"
+  server_subnet_cidr               = "10.82.10.0/24"
+  client_subnet_cidr               = "10.82.120.64/26"
+  management_ipv4_cidrs            = tolist(["198.51.100.10/32"])
+  vault_ipv4_cidrs                 = tolist(["10.91.0.0/16"])
+  nodebalancer_backend_mode        = "vpc"
+  nodebalancer_backend_source_cidr = "10.82.120.64/30"
+  nodebalancer_vpc_ipv4_cidr       = "10.82.120.64/30"
+  cloudflare_ipv4_cidrs            = tolist(["103.21.244.0/22", "173.245.48.0/20"])
+  cloudflare_ipv6_cidrs            = tolist(["2400:cb00::/32", "2606:4700::/32"])
+}''',
+                    "output.ansible_inventory.all.vars.cloudflare_ipv4_cidrs == output.cluster.edge.cloudflare_trust.ipv4_cidrs",
+                    "output.ansible_inventory.all.vars.cloudflare_ipv6_cidrs == output.cluster.edge.cloudflare_trust.ipv6_cidrs",
                 ),
             },
             "root_outputs_private_ipv4_contract": {
@@ -581,6 +674,26 @@ class RootOutputContractTest(unittest.TestCase):
                     'backend.subnet_id == null',
                     'output.nodebalancer == { present = true, value = module.edge["production"].nodebalancer }',
                     'output.dns_records == tomap({})',
+                    '''output.ansible_inventory.all.vars == {
+  cluster_name                     = "example-nomad"
+  deployment_name                  = "example-nomad"
+  region                           = "us-ord"
+  recovery_only                    = false
+  vpc_cidr                         = "10.82.0.0/16"
+  server_subnet_cidr               = "10.82.10.0/24"
+  client_subnet_cidr               = "10.82.120.64/26"
+  management_ipv4_cidrs            = tolist(["198.51.100.10/32"])
+  vault_ipv4_cidrs                 = tolist(["10.91.0.0/16"])
+  nodebalancer_backend_mode        = "private_ipv4"
+  nodebalancer_backend_source_cidr = "192.168.255.0/24"
+  nodebalancer_vpc_ipv4_cidr       = null
+  cloudflare_ipv4_cidrs            = tolist(["103.21.244.0/22", "173.245.48.0/20"])
+  cloudflare_ipv6_cidrs            = tolist(["2400:cb00::/32", "2606:4700::/32"])
+}''',
+                    "output.ansible_inventory.all.vars.cloudflare_ipv4_cidrs == output.cluster.edge.cloudflare_trust.ipv4_cidrs",
+                    "output.ansible_inventory.all.vars.cloudflare_ipv6_cidrs == output.cluster.edge.cloudflare_trust.ipv6_cidrs",
+                    'hosts["general-1"].node_private_ip == "10.82.120.70"',
+                    'hosts["general-2"].node_private_ip == "10.82.120.71"',
                 ),
             },
             "root_outputs_recovery_contract": {
@@ -611,6 +724,27 @@ class RootOutputContractTest(unittest.TestCase):
                     'output.nodebalancer == { present = false, value = null }',
                     'output.firewall_ids == { server = 3001, general = 3002, worker = 3003, edge = null }',
                     'output.placement_group_ids == { server = 4001, general = 4101, worker = 4102 }',
+                    '''output.ansible_inventory.all.vars == {
+  cluster_name                     = "example-nomad"
+  deployment_name                  = "example-recovery"
+  region                           = "us-ord"
+  recovery_only                    = true
+  vpc_cidr                         = "10.83.0.0/16"
+  server_subnet_cidr               = "10.83.10.0/24"
+  client_subnet_cidr               = "10.83.120.64/26"
+  management_ipv4_cidrs            = tolist(["198.51.100.10/32"])
+  vault_ipv4_cidrs                 = tolist(["10.91.0.0/16"])
+  nodebalancer_backend_mode        = "vpc"
+  nodebalancer_backend_source_cidr = "10.83.120.64/30"
+  nodebalancer_vpc_ipv4_cidr       = "10.83.120.64/30"
+  cloudflare_ipv4_cidrs            = tolist([])
+  cloudflare_ipv6_cidrs            = tolist([])
+}''',
+                    "output.ansible_inventory.all.vars.cloudflare_ipv4_cidrs == output.cluster.edge.cloudflare_trust.ipv4_cidrs",
+                    "output.ansible_inventory.all.vars.cloudflare_ipv6_cidrs == output.cluster.edge.cloudflare_trust.ipv6_cidrs",
+                    'hosts["server-1"].node_private_ip == "10.83.10.10"',
+                    'hosts["server-2"].node_private_ip == "10.83.10.11"',
+                    'hosts["server-3"].node_private_ip == "10.83.10.12"',
                 ),
             },
         }
@@ -793,6 +927,22 @@ class RootOutputMutationTest(unittest.TestCase):
             if tokens[index : index + len(old)] == old:
                 return [*tokens[:index], *new, *tokens[index + len(old) :]]
         raise AssertionError(f"missing mutation source: {old}")
+
+    @staticmethod
+    def replace_nth_once(tokens, old, new, occurrence, *, expected_occurrences):
+        starts = [
+            index
+            for index in range(len(tokens) - len(old) + 1)
+            if tokens[index : index + len(old)] == old
+        ]
+        if len(starts) != expected_occurrences:
+            raise AssertionError(
+                f"expected {expected_occurrences} mutation sources, found {len(starts)}: {old}"
+            )
+        if occurrence < 0 or occurrence >= len(starts):
+            raise AssertionError(f"invalid mutation occurrence {occurrence}: {old}")
+        start = starts[occurrence]
+        return [*tokens[:start], *new, *tokens[start + len(old) :]]
 
     def test_surface_mutations_and_decoys_are_rejected(self):
         method = "test_root_output_surface_is_exact_and_isolated"
@@ -998,7 +1148,48 @@ EOT
         method = "test_ansible_inventory_is_private_grouped_and_json_only"
         path = "infrastructure/outputs.tf"
         source = self.source_tokens(path)
-        cases = (
+        decoy = active_hcl_tokens(r'''# Correct inventory expressions outside the owned output must not satisfy the contract.
+output "inventory_decoy" {
+  value = {
+    cluster_name                     = var.cluster_name
+    deployment_name                  = var.deployment_name
+    region                           = var.region
+    recovery_only                    = var.recovery_only
+    vpc_cidr                         = var.vpc_cidr
+    server_subnet_cidr               = var.server_subnet_cidr
+    client_subnet_cidr               = var.client_subnet_cidr
+    management_ipv4_cidrs            = var.management_ipv4_cidrs
+    vault_ipv4_cidrs                 = var.vault_ipv4_cidrs
+    nodebalancer_backend_mode        = var.nodebalancer_backend_mode
+    nodebalancer_backend_source_cidr = local.nodebalancer_backend_source_cidr
+    nodebalancer_vpc_ipv4_cidr       = var.nodebalancer_vpc_ipv4_cidr
+    cloudflare_ipv4_cidrs = coalesce(
+      try(one(values(module.edge)).cloudflare_trust.ipv4_cidrs, null),
+      tolist([]),
+    )
+    cloudflare_ipv6_cidrs = coalesce(
+      try(one(values(module.edge)).cloudflare_trust.ipv6_cidrs, null),
+      tolist([]),
+    )
+    ansible_host    = node.vpc_ipv4
+    node_private_ip = node.vpc_ipv4
+    linode_label    = node.label
+    nomad_pool      = node.pool
+    data_volume     = node.volume
+  }
+}
+locals {
+  inventory_decoy = <<EOT
+cluster_name = var.cluster_name
+node_private_ip = node.vpc_ipv4
+EOT
+}
+''')
+
+        def assert_inventory_rejects(mutated):
+            self.assert_rejects(method, path, [*mutated, *decoy])
+
+        hierarchy_cases = (
             ("nomad_servers", "servers"),
             ("nomad_clients", "clients"),
             ('for key, node in module.server_pool.server_nodes : key', 'for key, node in module.server_pool.server_nodes : node.label'),
@@ -1009,17 +1200,118 @@ EOT
             ("linode_label", "token"),
             ("instance_key", "authorized_keys"),
         )
-        for old, new in cases:
+        for old, new in hierarchy_cases:
             with self.subTest(old=old, new=new):
                 mutated = self.replace_last_once(
                     source, active_hcl_tokens(old), active_hcl_tokens(new)
                 )
-                mutated.extend(
-                    active_hcl_tokens(
-                        'output "decoy" { value = { ansible_host = node.vpc_ipv4 data_volume = node.volume } }'
+                assert_inventory_rejects(mutated)
+
+        inventory_cases = (
+            ("cluster_name = var.cluster_name", "cluster_name = var.deployment_name"),
+            ("deployment_name = var.deployment_name", "deployment_name = var.cluster_name"),
+            ("region = var.region", 'region = "us-ord"'),
+            ("recovery_only = var.recovery_only", "recovery_only = false"),
+            ("vpc_cidr = var.vpc_cidr", 'vpc_cidr = "0.0.0.0/0"'),
+            (
+                "server_subnet_cidr = var.server_subnet_cidr",
+                "server_subnet_cidr = var.client_subnet_cidr",
+            ),
+            (
+                "client_subnet_cidr = var.client_subnet_cidr",
+                "client_subnet_cidr = var.server_subnet_cidr",
+            ),
+            (
+                "management_ipv4_cidrs = var.management_ipv4_cidrs",
+                'management_ipv4_cidrs = ["0.0.0.0/0"]',
+            ),
+            (
+                "vault_ipv4_cidrs = var.vault_ipv4_cidrs",
+                "vault_ipv4_cidrs = var.management_ipv4_cidrs",
+            ),
+            (
+                "nodebalancer_backend_mode = var.nodebalancer_backend_mode",
+                'nodebalancer_backend_mode = "vpc"',
+            ),
+            (
+                "nodebalancer_backend_source_cidr = local.nodebalancer_backend_source_cidr",
+                "nodebalancer_backend_source_cidr = var.nodebalancer_vpc_ipv4_cidr",
+            ),
+            (
+                "nodebalancer_vpc_ipv4_cidr = var.nodebalancer_vpc_ipv4_cidr",
+                "nodebalancer_vpc_ipv4_cidr = local.nodebalancer_backend_source_cidr",
+            ),
+            (
+                "try(one(values(module.edge)).cloudflare_trust.ipv4_cidrs, null)",
+                'try(module.edge["production"].cloudflare_trust.ipv4_cidrs, null)',
+            ),
+            (
+                "try(one(values(module.edge)).cloudflare_trust.ipv6_cidrs, null)",
+                "try(one(values(module.edge)).cloudflare_ipv6_cidrs, null)",
+            ),
+            ("node_private_ip = node.vpc_ipv4", "node_private_ip = node.private_ipv4"),
+            ("node_private_ip = node.vpc_ipv4", "private_ip = node.vpc_ipv4"),
+            ("linode_label = node.label", "authorized_keys = var.authorized_keys"),
+            ("nomad_pool = node.pool", "server_pool = var.server_pool"),
+        )
+        for old, new in inventory_cases:
+            with self.subTest(old=old, new=new):
+                assert_inventory_rejects(
+                    self.replace_last_once(
+                        source, active_hcl_tokens(old), active_hcl_tokens(new)
                     )
                 )
-                self.assert_rejects(method, path, mutated)
+
+        formatted_ipv4_fallback = r'''coalesce(
+  try(one(values(module.edge)).cloudflare_trust.ipv4_cidrs, null),
+  tolist([]),
+)'''
+        weakened_ipv4_fallback = r'''coalesce(
+  try(one(values(module.edge)).cloudflare_trust.ipv4_cidrs, null),
+  [],
+)'''
+        additional_cases = (
+            (formatted_ipv4_fallback, weakened_ipv4_fallback),
+            ("vault_ipv4_cidrs = var.vault_ipv4_cidrs", ""),
+            (
+                "vars = { cluster_name = var.cluster_name",
+                "vars = { extra = true cluster_name = var.cluster_name",
+            ),
+            (
+                formatted_ipv4_fallback,
+                'tolist(["0.0.0.0/0"])',
+            ),
+            (
+                r'''coalesce(
+  try(one(values(module.edge)).cloudflare_trust.ipv6_cidrs, null),
+  tolist([]),
+)''',
+                r'''coalesce(
+  try(one(values(module.edge)).cloudflare_trust.ipv6_cidrs, null),
+  tomap({}),
+)''',
+            ),
+        )
+        for old, new in additional_cases:
+            with self.subTest(old=old, new=new):
+                assert_inventory_rejects(
+                    self.replace_last_once(
+                        source, active_hcl_tokens(old), active_hcl_tokens(new)
+                    )
+                )
+
+        node_private = active_hcl_tokens("node_private_ip = node.vpc_ipv4")
+        for occurrence in range(3):
+            with self.subTest(node_private_removal=occurrence):
+                assert_inventory_rejects(
+                    self.replace_nth_once(
+                        source,
+                        node_private,
+                        [],
+                        occurrence,
+                        expected_occurrences=3,
+                    )
+                )
 
     def test_native_output_behavior_and_fixture_drift_is_rejected(self):
         method = "test_all_six_native_suites_have_identical_complete_mocks"
@@ -1049,6 +1341,60 @@ EOT
             ),
         )
         for old, new in cases:
+            with self.subTest(old=old):
+                self.assert_rejects(
+                    method,
+                    path,
+                    self.replace_once(
+                        source, active_hcl_tokens(old), active_hcl_tokens(new)
+                    ),
+                )
+
+        production_vars = active_hcl_tokens(r'''output.ansible_inventory.all.vars == {
+  cluster_name                     = "example-nomad"
+  deployment_name                  = "example-nomad"
+  region                           = "us-ord"
+  recovery_only                    = false
+  vpc_cidr                         = "10.82.0.0/16"
+  server_subnet_cidr               = "10.82.10.0/24"
+  client_subnet_cidr               = "10.82.120.64/26"
+  management_ipv4_cidrs            = tolist(["198.51.100.10/32"])
+  vault_ipv4_cidrs                 = tolist(["10.91.0.0/16"])
+  nodebalancer_backend_mode        = "vpc"
+  nodebalancer_backend_source_cidr = "10.82.120.64/30"
+  nodebalancer_vpc_ipv4_cidr       = "10.82.120.64/30"
+  cloudflare_ipv4_cidrs            = tolist(["103.21.244.0/22", "173.245.48.0/20"])
+  cloudflare_ipv6_cidrs            = tolist(["2400:cb00::/32", "2606:4700::/32"])
+}''')
+        for occurrence in range(2):
+            with self.subTest(production_vars=occurrence):
+                self.assert_rejects(
+                    method,
+                    path,
+                    self.replace_nth_once(
+                        source,
+                        production_vars,
+                        active_hcl_tokens("true"),
+                        occurrence,
+                        expected_occurrences=2,
+                    ),
+                )
+
+        native_cases = (
+            (
+                'output.ansible_inventory.all.children.nomad_clients.children.general.hosts["general-1"].node_private_ip == "10.82.120.70"',
+                'output.ansible_inventory.all.children.nomad_clients.children.general.hosts["general-1"].node_private_ip == "192.168.128.21"',
+            ),
+            (
+                'nodebalancer_backend_source_cidr = "10.83.120.64/30"',
+                "nodebalancer_backend_source_cidr = null",
+            ),
+            (
+                "cloudflare_ipv4_cidrs = tolist([])",
+                "cloudflare_ipv4_cidrs = {}",
+            ),
+        )
+        for old, new in native_cases:
             with self.subTest(old=old):
                 self.assert_rejects(
                     method,
