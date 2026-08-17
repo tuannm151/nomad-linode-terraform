@@ -1,0 +1,37 @@
+{
+  "cluster_name": "example-nomad",
+  "deployment_name": "example-nomad",
+  "region": "us-ord",
+  "authorized_keys": ["ssh-ed25519 REPLACE_WITH_OPERATOR_PUBLIC_KEY operator@example"],
+  "management_ipv4_cidrs": ["198.51.100.10/32"],
+  "vault_ipv4_cidrs": ["10.91.0.0/16"],
+  "vpc_cidr": "10.82.0.0/16",
+  "server_subnet_cidr": "10.82.10.0/24",
+  "client_subnet_cidr": "10.82.120.64/26",
+  "nodebalancer_vpc_ipv4_cidr": "10.82.120.64/30",
+  "server_pool": {
+    "count": 3,
+    "type": "g6-standard-2",
+    "image": "linode/ubuntu24.04",
+    "host_offset": 10,
+    "data_volume_gib": 50
+  },
+  "client_pools": {
+    "general": {
+      "count": 2,
+      "type": "g6-dedicated-4",
+      "image": "linode/ubuntu24.04",
+      "host_offset": 6
+    },
+    "worker": {
+      "count": 0,
+      "type": "g6-dedicated-8",
+      "image": "linode/ubuntu24.04",
+      "host_offset": 32
+    }
+  },
+  "nodebalancer_backend_mode": "vpc",
+  "dns_records": {},
+  "recovery_only": false,
+  "linode_api_version": "v4beta"
+}

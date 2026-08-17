@@ -28,6 +28,7 @@ override.tf.json
 
 # Include tfplan files to ignore the plan output of command: terraform plan -out=tfplan
 # example: *tfplan*
+*.tfplan
 
 # Ignore CLI configuration files
 .terraformrc
@@ -37,3 +38,16 @@ terraform.rc
 *.env.*
 certs
 terraform.tfvars
+
+# Isolated implementation worktrees
+.worktrees/
+
+# Generated deployment artifacts
+infrastructure/environments/*/backend.hcl
+.artifacts/
+configuration/inventories/*/hosts.generated.json
+!configuration/inventories/example/
+
+# Python test artifacts
+__pycache__/
+*.py[cod]
